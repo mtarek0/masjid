@@ -627,6 +627,18 @@ class SupabaseAdapter {
     const txt = await res.text();
     return txt ? JSON.parse(txt) : null;
   }
+  async rpc(fn, params) {
+    const res = await fetch(this.url + '/rest/v1/rpc/' + fn, {
+      method: 'POST', headers: this._headers(), body: JSON.stringify(params || {})
+    });
+    const t = await res.text();
+    if (!res.ok) {
+      let msg = t;
+      try { const j = JSON.parse(t); msg = j.message || j.hint || t; } catch (e) { }
+      throw new Error(String(msg).replace(/^.*?ERROR:\s*/i, ''));
+    }
+    return t ? JSON.parse(t) : null;
+  }
   async all(table) { const r = (await this._req(this._table(table) + '?select=*')) || []; return r.map(x => this._out(x)); }
   async get(table, id) { const r = await this._req(this._table(table) + '?select=*&id=eq.' + encodeURIComponent(id)); return this._out((r && r[0]) || null); }
   _clean(row) {
@@ -949,25 +961,29 @@ function assertAccount(entity, expected) {
 const Svc = {
   async createUser(input) {
     const name = (input.name || '').trim();
-    const username = (input.username || '').trim().toLowerCase();
-    if (!name) throw new Error('اسم المستخدم مطلوب');
+    let username = (input.username || '').trim().toLowerCase();
+    if (!name) throw new Error('الاسم مطلوب');
+    if (!username && DB.remote && input.email) username = String(input.email).trim().toLowerCase().split('@')[0];
     if (username.length < 3) throw new Error('اسم الدخول ٣ أحرف على الأقل');
     if (DB.remote) {
-      // على Supabase: الحساب يُنشأ في Authentication أولًا، وهنا يُربط ملفه الوظيفي
-      if (!input.id) throw new Error('معرّف المستخدم (UUID) مطلوب — أنشئ الحساب أولًا من Supabase ← Authentication ← Users');
+      // على Supabase: الحساب وكلمة المرور والملف الوظيفي يُنشؤون معًا من داخل الموقع
+      const email = String(input.email || '').trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('البريد الإلكتروني غير صحيح');
+      const pass = input.password || '';
+      if (pass.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
+      if (!/[A-Za-z]/.test(pass) || !/[0-9]/.test(pass)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
       const users0 = await DB.all('users');
-      if (users0.some(u => u.id === input.id)) throw new Error('هذا المعرّف مرتبط بمستخدم بالفعل');
       if (users0.some(u => (u.username || '').toLowerCase() === username)) throw new Error('اسم الدخول مستخدم بالفعل');
-      const row0 = {
-        id: input.id, name, username, role: input.role || 'viewer',
-        permissions: input.permissions || (ROLE_TEMPLATES[input.role] ? ROLE_TEMPLATES[input.role]() : emptyPerms()),
-        active: input.active !== false
-      };
-      const saved0 = await DB.insert('users', row0);
-      await Audit.log('create', 'users', saved0.id, null, { name, username, role: row0.role, active: row0.active });
-      return saved0;
+      const saved0 = await DB.adapter.rpc('app_admin_create_staff', {
+        p_email: email, p_password: pass, p_name: name, p_username: username,
+        p_role: input.role || 'viewer',
+        p_permissions: input.permissions || (ROLE_TEMPLATES[input.role] ? ROLE_TEMPLATES[input.role]() : emptyPerms())
+      });
+      const out0 = (DB.adapter._out ? DB.adapter._out(saved0) : saved0) || {};
+      await Audit.log('create', 'users', out0.id, null, { name: name, email: email, role: out0.role, active: out0.active });
+      return out0;
     }
-    if (!input.password || input.password.length < 6) throw new Error('كلمة المرور ٦ أحرف على الأقل');
+    if (!input.password || input.password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
     const users = await DB.all('users');
     if (users.some(u => (u.username || '').toLowerCase() === username)) throw new Error('اسم الدخول مستخدم بالفعل');
     const h = await Crypto.hash(input.password);
@@ -989,15 +1005,46 @@ const Svc = {
     if (patch.permissions !== undefined) upd.permissions = patch.permissions;
     if (patch.active !== undefined) upd.active = !!patch.active;
     if (newPassword) {
-      if (newPassword.length < 6) throw new Error('كلمة المرور ٦ أحرف على الأقل');
-      const h = await Crypto.hash(newPassword);
-      upd.salt = h.salt; upd.password_hash = h.hash;
+      if (newPassword.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
+      if (!/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+      if (DB.remote) {
+        await DB.adapter.rpc('app_admin_set_password', { p_user_id: id, p_password: newPassword });
+      } else {
+        const h = await Crypto.hash(newPassword);
+        upd.salt = h.salt; upd.password_hash = h.hash;
+      }
     }
-    const saved = await DB.update('users', id, upd);
+    if (DB.remote && patch.active !== undefined) {
+      await DB.adapter.rpc('app_admin_set_active', { p_user_id: id, p_active: !!patch.active });
+      delete upd.active;
+    }
+    const saved = Object.keys(upd).length ? await DB.update('users', id, upd) : before;
     await Audit.log('update', 'users', id,
       { name: before.name, role: before.role, active: before.active, permissions: before.permissions },
       { name: saved.name, role: saved.role, active: saved.active, permissions: saved.permissions });
     return saved;
+  },
+  async changePassword(currentPassword, newPassword) {
+    const me = Session.user;
+    if (!me) throw new Error('يجب تسجيل الدخول أولًا');
+    const cur = String(currentPassword || '');
+    const nw = String(newPassword || '');
+    if (!cur) throw new Error('اكتب كلمة المرور الحالية');
+    if (nw.length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
+    if (!/[A-Za-z]/.test(nw) || !/[0-9]/.test(nw)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+    if (nw === cur) throw new Error('كلمة المرور الجديدة مطابقة للحالية');
+    if (DB.remote) {
+      await DB.adapter.rpc('app_self_set_password', { p_current: cur, p_new: nw });
+    } else {
+      const fresh = await DB.get('users', me.id);
+      if (!fresh) throw new Error('المستخدم غير موجود');
+      const ok = await Crypto.verify(cur, fresh.salt, fresh.password_hash);
+      if (!ok) throw new Error('كلمة المرور الحالية غير صحيحة');
+      const h = await Crypto.hash(nw);
+      await DB.update('users', me.id, { salt: h.salt, password_hash: h.hash });
+    }
+    await Audit.log('update', 'users', me.id, null, { password_changed: true }, 'تغيير كلمة المرور');
+    return true;
   },
   async login(username, password) {
     const users = await DB.all('users');
@@ -3096,7 +3143,9 @@ V.users = async function (ctx) {
     UI.table({
       columns: [
         { key: 'name', label: 'الاسم', render: u => '<div class="row" style="gap:9px"><span class="sb-logo" style="width:30px;height:30px;border-radius:50%;background:var(--brand-l);color:var(--brand-d);display:grid;place-items:center;font-weight:700;font-size:12px">' + esc((u.name || '?').slice(0, 1)) + '</span><b>' + esc(u.name) + '</b></div>' },
-        { key: 'username', label: 'اسم الدخول', cls: 'nowrap', render: u => '<span class="mono small">' + esc(u.username) + '</span>' },
+        { key: 'email', label: global.DB.remote ? 'البريد الإلكتروني' : 'اسم الدخول', cls: 'nowrap', render: u => global.DB.remote
+            ? '<span class="mono small" dir="ltr">' + esc(u.email || '—') + '</span>'
+            : '<span class="mono small">' + esc(u.username) + '</span>' },
         { key: 'role', label: 'الدور', render: u => '<span class="badge ' + (u.role === 'admin' ? 'brand' : u.role === 'accountant' ? 'ok' : u.role === 'data_entry' ? 'warn' : '') + '">' + esc(PERM.ROLE_LABELS[u.role] || u.role) + '</span>' },
         { key: 'perms', label: 'ملخص الصلاحيات', render: u => {
             if (u.role === 'admin') return '<span class="small muted">كل الصلاحيات</span>';
@@ -3134,14 +3183,21 @@ function userForm(rec, onDone) {
   const isAdminRec = rec && rec.role === 'admin';
   let perms = rec ? U.clone(rec.permissions || PERM.ROLE_TEMPLATES[rec.role]()) : PERM.ROLE_TEMPLATES.viewer();
   const body = document.createElement('div');
+  const emailVal = rec && rec.email ? rec.email : '';
+  const idField = remote
+    ? UI.field('البريد الإلكتروني', '<input class="input" id="u-email" dir="ltr" type="email" autocomplete="off" value="' + esc(emailVal) + '"' + (rec ? ' disabled' : '') + ' placeholder="name@example.com">',
+      { req: true, help: rec ? 'البريد ثابت من هنا. تغييره يتم من لوحة Supabase فقط.' : 'بهذا البريد يدخل المستخدم. الحساب يُنشأ الآن من داخل الموقع بدون فتح Supabase' })
+    : UI.field('اسم الدخول', '<input class="input" id="u-user" value="' + esc(rec ? rec.username : '') + '"' + (rec ? ' disabled' : '') + ' placeholder="حروف إنجليزية صغيرة">', { req: true });
+  const passField = UI.field(rec ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور',
+    '<div class="row" style="gap:8px;flex-wrap:nowrap"><input type="password" class="input" id="u-pass" autocomplete="new-password" style="flex:1" placeholder="' + (rec ? 'اتركها فارغة للإبقاء على الحالية' : '٨ أحرف على الأقل، حروف وأرقام') + '">' +
+    '<button type="button" class="btn icon sm" data-gen title="توليد كلمة مرور قوية">' + icon('lock', 'ic-sm') + '</button>' +
+    '<button type="button" class="btn icon sm" data-eye title="إظهار / إخفاء">' + icon('eye', 'ic-sm') + '</button></div>',
+    { help: rec ? 'إعادة التعيين تُطبَّق فورًا على حساب الدخول' : 'تُخزَّن مشفرة في Supabase Auth — احفظها وسلّمها للمستخدم' });
   body.innerHTML = '<div class="form-grid">' +
     UI.field('الاسم', '<input class="input" id="u-name" value="' + esc(rec ? rec.name : '') + '">', { req: true }) +
-    UI.field('اسم الدخول', '<input class="input" id="u-user" value="' + esc(rec ? rec.username : '') + '" ' + (rec ? 'disabled' : '') + ' placeholder="حروف إنجليزية صغيرة">', { req: true }) +
-    (remote && !rec
-      ? UI.field('معرّف المستخدم (UUID) من Supabase Auth', '<input class="input" id="u-id" dir="ltr" placeholder="00000000-0000-0000-0000-000000000000">', { req: true, help: 'أنشئ الحساب أولًا من Supabase ← Authentication ← Users، ثم انسخ User UID والصقه هنا' })
-      : UI.field(rec ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور', '<input type="password" class="input" id="u-pass" placeholder="' + (rec ? 'اتركها فارغة للإبقاء على الحالية' : '٦ أحرف على الأقل') + '">', { req: !rec && !remote })) +
+    idField + passField +
     UI.field('الدور', UI.selectHtml('u-role', Object.keys(PERM.ROLE_LABELS).map(k => ({ value: k, label: PERM.ROLE_LABELS[k] })), rec ? rec.role : 'viewer')) +
-    (rec ? UI.field('الحالة', UI.selectHtml('u-active', [{ value: '1', label: 'نشط' }, { value: '0', label: 'موقوف' }], rec.active === false ? '0' : '1'), { full: true }) : '') +
+    (rec ? UI.field('الحالة', UI.selectHtml('u-active', [{ value: '1', label: 'نشط' }, { value: '0', label: 'موقوف' }], rec.active === false ? '0' : '1')) : '') +
     '</div>' +
     '<div class="divider"></div>' +
     '<div class="row" style="justify-content:space-between;margin-bottom:8px"><b style="font-size:13.5px">الصلاحيات التفصيلية</b><span class="small muted">تتغير تلقائيًا حسب الدور، ويمكن تخصيصها لكل مستخدم</span></div>' +
@@ -3164,6 +3220,20 @@ function userForm(rec, onDone) {
     });
   };
   bindSwitches();
+  const passEl = body.querySelector('#u-pass');
+  const gen = body.querySelector('[data-gen]');
+  if (gen) gen.onclick = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz', nums = '23456789';
+    const rnd = n => { const a = new Uint32Array(n); (global.crypto || window.crypto).getRandomValues(a); return a; };
+    const a = rnd(6), b = rnd(4);
+    let p1 = '', p2 = '';
+    for (let i = 0; i < 6; i++) p1 += chars[a[i] % chars.length];
+    for (let i = 0; i < 4; i++) p2 += nums[b[i] % nums.length];
+    passEl.type = 'text'; passEl.value = p1 + p2;
+    UI.toast('تم توليد كلمة مرور — انسخها الآن');
+  };
+  const eye = body.querySelector('[data-eye]');
+  if (eye) eye.onclick = () => { passEl.type = passEl.type === 'password' ? 'text' : 'password'; };
   const roleSel = body.querySelector('#u-role');
   roleSel.onchange = () => {
     perms = PERM.ROLE_TEMPLATES[roleSel.value]();
@@ -3173,12 +3243,12 @@ function userForm(rec, onDone) {
   footer.querySelector('[data-save]').onclick = async () => {
     const payload = {
       name: body.querySelector('#u-name').value,
-      username: body.querySelector('#u-user').value,
+      username: body.querySelector('#u-user') ? body.querySelector('#u-user').value : '',
+      email: body.querySelector('#u-email') ? body.querySelector('#u-email').value : '',
       password: body.querySelector('#u-pass') ? body.querySelector('#u-pass').value : '',
       role: roleSel.value,
       permissions: perms
     };
-    if (body.querySelector('#u-id')) payload.id = body.querySelector('#u-id').value.trim();
     if (rec && body.querySelector('#u-active')) payload.active = body.querySelector('#u-active').value === '1';
     try {
       if (rec) {
@@ -3193,6 +3263,58 @@ function userForm(rec, onDone) {
     } catch (e) { UI.toast(e.message, 'err'); }
   };
 }
+
+/* =========================================================================
+   حسابي — بيانات الحساب وتغيير كلمة المرور
+   ========================================================================= */
+V.account = async function (ctx) {
+  const u = Session.user;
+  const isRemote = !!global.DB.remote;
+  const rows = [
+    ['الاسم', esc(u.name || '—')],
+    [isRemote ? 'البريد الإلكتروني' : 'اسم الدخول', '<span class="mono small" dir="ltr">' + esc(isRemote ? (u.email || '—') : (u.username || '—')) + '</span>'],
+    ['الدور', esc(PERM.ROLE_LABELS[u.role] || u.role)],
+    ['الحالة', u.active === false ? '<span class="badge danger">موقوف</span>' : '<span class="badge ok">نشط</span>']
+  ];
+  const html = pageHead('حسابي', 'بياناتك الشخصية وتغيير كلمة المرور') +
+    '<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);align-items:start">' +
+      '<div class="card"><div class="card-h"><h3>بيانات الحساب</h3></div><div class="card-b">' +
+        '<div class="kv-grid">' + rows.map(r => '<div class="kv"><div class="k">' + r[0] + '</div><div class="v">' + r[1] + '</div></div>').join('') + '</div>' +
+        '<div class="alert info" style="margin-top:14px">' + icon('lock') +
+        '<div>تغيير الاسم أو الصلاحيات يتم من شاشة «المستخدمون» بواسطة المدير.</div></div>' +
+      '</div></div>' +
+      '<div class="card"><div class="card-h"><h3>تغيير كلمة المرور</h3></div><div class="card-b">' +
+        UI.field('كلمة المرور الحالية', '<input type="password" class="input" id="p-cur" autocomplete="current-password" placeholder="كلمة المرور التي تدخل بها الآن">', { req: true }) +
+        UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="p-new" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">', { req: true }) +
+        UI.field('تأكيد كلمة المرور الجديدة', '<input type="password" class="input" id="p-new2" autocomplete="new-password" placeholder="أعد كتابتها">', { req: true }) +
+        '<div class="row" style="margin-top:6px"><button class="btn primary" id="p-save">' + icon('check', 'ic-sm') + ' تغيير كلمة المرور</button></div>' +
+        '<div class="small muted" style="margin-top:10px">' + (isRemote
+          ? 'يتم التحقق من كلمة المرور الحالية على السيرفر قبل التغيير. تبقى جلستك مفتوحة بعد التغيير.'
+          : 'يتم التحقق من كلمة المرور الحالية على هذا الجهاز قبل التغيير.') + '</div>' +
+      '</div></div>' +
+    '</div>';
+  ctx.set(html);
+
+  const root = ctx.root;
+  const cur = root.querySelector('#p-cur'), nw = root.querySelector('#p-new'), nw2 = root.querySelector('#p-new2');
+  const btn = root.querySelector('#p-save');
+  const submit = async () => {
+    const a = cur.value, b = nw.value, c2 = nw2.value;
+    if (!a) return UI.toast('اكتب كلمة المرور الحالية', 'err');
+    if (!b) return UI.toast('اكتب كلمة المرور الجديدة', 'err');
+    if (b !== c2) return UI.toast('كلمتا المرور الجديدتان غير متطابقتين', 'err');
+    btn.disabled = true;
+    try {
+      await Svc.changePassword(a, b);
+      cur.value = ''; nw.value = ''; nw2.value = '';
+      UI.toast('تم تغيير كلمة المرور بنجاح');
+    } catch (e) {
+      UI.toast(e.message, 'err');
+    } finally { btn.disabled = false; }
+  };
+  btn.onclick = submit;
+  [cur, nw, nw2].forEach(el => el.onkeydown = (e) => { if (e.key === 'Enter') submit(); });
+};
 
 /* =========================================================================
    الإعدادات
@@ -3496,7 +3618,8 @@ const ROUTES = [
   { path: 'reports', view: 'reports', title: 'التقارير', section: 'reports', icon: 'reports' },
   { path: 'users', view: 'users', title: 'المستخدمون والصلاحيات', section: 'users', icon: 'users' },
   { path: 'audit', view: 'audit', title: 'سجل النشاطات', section: 'audit', icon: 'audit' },
-  { path: 'settings', view: 'settings', title: 'الإعدادات', section: 'settings', icon: 'settings' }
+  { path: 'settings', view: 'settings', title: 'الإعدادات', section: 'settings', icon: 'settings' },
+  { path: 'account', view: 'account', title: 'حسابي', section: null, icon: 'user', hidden: true }
 ];
 
 const App = {
@@ -3514,7 +3637,8 @@ const App = {
       global.Theme.apply();
       if (s) {
         const profile = await this._loadProfile(s.user && s.user.id);
-        if (profile) { Session.set(profile); this._saveSession(profile.id); return this.renderShell(); }
+        if (profile && profile.active !== false) { Session.set(profile); this._saveSession(profile.id); return this.renderShell(); }
+        if (profile && profile.active === false) await global.SupabaseAuth.signOut(s);
       }
       return this.renderLogin();
     }
@@ -3612,6 +3736,10 @@ const App = {
             await global.SupabaseAuth.signOut(s);
             throw new Error('تم الدخول لكن لا يوجد ملف مستخدم مرتبط بحسابك. راجع المدير الرئيسي.');
           }
+          if (profile.active === false) {
+            await global.SupabaseAuth.signOut(s);
+            throw new Error('هذا الحساب موقوف. راجع المدير الرئيسي.');
+          }
           Session.set(profile); this._saveSession(profile.id);
           await Settings.load();
           UI.toast('أهلاً ' + profile.name);
@@ -3649,6 +3777,7 @@ const App = {
         '</nav>' +
         '<div class="sb-foot"><div class="sb-user"><div class="av">' + esc((u.name || '?').slice(0, 1)) + '</div>' +
           '<div style="min-width:0"><div class="nm">' + esc(u.name) + '</div><div class="rl">' + esc(PERM.ROLE_LABELS[u.role] || u.role) + '</div></div>' +
+          '<button data-account title="حسابي وتغيير كلمة المرور">' + icon('lock', 'ic-sm') + '</button>' +
           '<button data-logout title="خروج">' + icon('logout', 'ic-sm') + '</button></div></div>' +
       '</aside>' +
       '<div class="main">' +
@@ -3664,6 +3793,8 @@ const App = {
       if (this.remote) { await global.SupabaseAuth.signOut(global.SupabaseAuth.session()); }
       Session.clear(); this._clearSession(); this.renderLogin();
     };
+    const acctBtn = app.querySelector('[data-account]');
+    if (acctBtn) acctBtn.onclick = () => { document.body.classList.remove('sb-open'); location.hash = '#/account'; };
     app.querySelector('[data-menu]').onclick = () => document.body.classList.toggle('sb-open');
     app.querySelectorAll('[data-nav]').forEach(a => a.onclick = () => document.body.classList.remove('sb-open'));
     document.addEventListener('click', (e) => { if (e.target.closest('.sb-link')) document.body.classList.remove('sb-open'); });
