@@ -504,6 +504,24 @@ html.dark input.readonly{background:#17252e}
 .cmp-up{color:var(--ok);font-weight:700}
 .cmp-down{color:var(--danger);font-weight:700}
 .cmp-flat{color:var(--muted);font-weight:700}
+/* ---------- رسومات توضيحية صغيرة ---------- */
+.illus{display:inline-flex;flex:0 0 auto;width:38px;height:38px;color:var(--brand);background:var(--brand-l);
+  border-radius:11px;padding:5px;box-sizing:border-box}
+.illus.sm{width:30px;height:30px;color:rgba(255,255,255,.95);background:rgba(255,255,255,.14);border-radius:9px;padding:3px}
+.illus .illus-svg{width:100%;height:100%;display:block}
+.acct-illus{display:inline-flex;gap:6px;align-items:center;margin-inline-start:auto;opacity:.85}
+.acct-h .acct-illus .illus{color:#fff}
+@media print{.illus{display:none}}
+@media (max-width:520px){.illus{width:38px;height:38px}.illus.sm{width:22px;height:22px}}
+/* ---------- زر تبديل الوضع في الشريط العلوي ---------- */
+.tb-mode{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:#fff;color:var(--brand-d);
+  display:grid;place-items:center;cursor:pointer;margin-inline-end:10px;transition:background .15s,border-color .15s}
+.tb-mode:hover{background:var(--brand-l)}
+.tb-mode svg{width:16px;height:16px}
+.tb-mode .tb-mode-moon{display:none}
+.tb-mode[data-mode="dark"]{background:var(--brand);color:#fff;border-color:var(--brand)}
+.tb-mode[data-mode="dark"] .tb-mode-sun{display:none}
+.tb-mode[data-mode="dark"] .tb-mode-moon{display:block}
 
 </style>
 </head>
@@ -511,7 +529,7 @@ html.dark input.readonly{background:#17252e}
 <div id="app"></div>
 <noscript><div style="padding:40px;text-align:center;font-family:Cairo,sans-serif">هذا النظام يحتاج تشغيل JavaScript في المتصفح.</div></noscript>
 <script>
-window.APP_CONFIG = {"supabase": {"url": "https://rcqispnfpcvojjmpyfgh.supabase.co", "anonKey": "sb_publishable_XwkJvaICChkqYgc_zOBN4Q_I1lhWnDV"}};
+window.APP_CONFIG = {"supabase": {"url": "https://rcqispnfpcvojjmpyfgh.supabase.co", "anonKey": "sb_publishable_XwkJvaICChkqYgc_zOBN4Q_I1lhWnDV"}, "illus": false};
 /* ---- core.js ---- */
 /* =========================================================================
    نظام إدارة حسابات المسجد — الطبقة الأساسية
@@ -999,9 +1017,25 @@ const Theme = {
   },
   darken(hex, pct) { return Theme.mix(hex, 'black', pct); },
   lighten(hex, pct) { return Theme.mix(hex, 'white', pct); },
+  /* وضع المظهر (فاتح/غامق) لكل مستخدم على جهازه: أي حد يقدر يغيّره من الشريط العلوي
+     من غير صلاحية إعدادات، والألوان والشعار فضلهم من إعدادات المسجد */
+  userMode() {
+    try { const v = global.localStorage.getItem('masjid_theme_mode'); return (v === 'dark' || v === 'light') ? v : null; }
+    catch (e) { return null; }
+  },
+  setUserMode(mode) {
+    try { global.localStorage.setItem('masjid_theme_mode', mode === 'dark' ? 'dark' : 'light'); } catch (e) { }
+    Theme.apply();
+  },
+  toggleMode() {
+    const cur = Theme.userMode() || Theme.current().mode || 'light';
+    Theme.setUserMode(cur === 'dark' ? 'light' : 'dark');
+    return cur === 'dark' ? 'light' : 'dark';
+  },
   current() {
     const g = k => (Settings.cache && Settings.cache[k] !== undefined && Settings.cache[k] !== '' ? Settings.cache[k] : Theme.defaults[k]);
-    return { primary: g('theme_primary'), secondary: g('theme_secondary'), mode: g('theme_mode'), logo: g('mosque_logo') };
+    const mode = Theme.userMode() || g('theme_mode');
+    return { primary: g('theme_primary'), secondary: g('theme_secondary'), mode: mode, logo: g('mosque_logo') };
   },
   apply() {
     const t = Theme.current();
@@ -2195,6 +2229,76 @@ function emptyState(text, hint, iconName) {
 global.UI = { ICONS, icon, toast, modal, confirmDialog, promptDialog, table, barChart, donutChart, compareChart, field, selectHtml, emptyState, niceMax };
 })(window);
 
+/* ---- illus.js ---- */
+/* =========================================================================
+   illus.js — رسومات توضيحية صغيرة (SVG داخلي، بدون صور ولا أشخاص)
+   نفس هوية النظام: خطوط سميكة واضحة، ألوان البراند والذهبي، بدون أي تحميل
+   ========================================================================= */
+(function (global) {
+'use strict';
+
+const S = 'fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"';
+
+/* خزنة — جرد الخزنة */
+const chest = `<svg viewBox="0 0 64 64" class="illus-svg" aria-hidden="true">
+  <path d="M10 28h44v22a5 5 0 0 1-5 5H15a5 5 0 0 1-5-5z" ${S} fill="var(--brand-l)"/>
+  <path d="M10 34h44" ${S} opacity=".45"/>
+  <path d="M14 24c0-6 4-9 9-9h18c5 0 9 3 9 9v4H14z" ${S} fill="var(--gold-l)"/>
+  <circle cx="32" cy="41" r="5" ${S} stroke="var(--gold)"/>
+  <path d="M32 46v5" ${S} stroke="var(--gold)"/>
+</svg>`;
+
+/* صناديق تبرعات — السندات والصناديق */
+const boxes = `<svg viewBox="0 0 64 64" class="illus-svg" aria-hidden="true">
+  <rect x="7" y="30" width="23" height="24" rx="4" ${S} fill="var(--brand-l)"/>
+  <path d="M7 38h23" ${S}/>
+  <rect x="34" y="22" width="23" height="32" rx="4" ${S} fill="var(--gold-l)"/>
+  <path d="M34 32h23" ${S}/>
+  <rect x="41" y="37" width="9" height="4" rx="2" ${S} stroke="var(--gold)"/>
+  <path d="M22 12c3-3 7-3 10 0" ${S} stroke="var(--gold)"/>
+</svg>`;
+
+/* تقارير — ورقة برسم بياني */
+const reports = `<svg viewBox="0 0 64 64" class="illus-svg" aria-hidden="true">
+  <path d="M15 7h23l11 11v39a3 3 0 0 1-3 3H18a3 3 0 0 1-3-3z" ${S} fill="var(--brand-l)"/>
+  <path d="M38 7v11h11" ${S}/>
+  <path d="M23 46V35M32 46V28M41 46v-7" ${S} stroke="var(--gold)" stroke-width="4"/>
+</svg>`;
+
+/* لوحة التحكم: قطع صغيرة */
+const dashCoins = `<svg viewBox="0 0 40 40" class="illus-svg" aria-hidden="true">
+  <ellipse cx="20" cy="13" rx="11" ry="5" ${S}/>
+  <path d="M9 13v7c0 2.8 5 5 11 5s11-2.2 11-5v-7" ${S}/>
+  <path d="M9 22v6c0 2.8 5 5 11 5s11-2.2 11-5v-6" ${S} opacity=".55"/>
+</svg>`;
+
+const dashDome = `<svg viewBox="0 0 40 40" class="illus-svg" aria-hidden="true">
+  <path d="M6 33h28" ${S}/>
+  <path d="M9 33V23c0-6 5-10 11-10s11 4 11 10v10" ${S} fill="rgba(255,255,255,.12)"/>
+  <path d="M20 13V7" ${S}/>
+  <path d="M20 7c3 1.5 3 4.5 0 6" ${S}/>
+</svg>`;
+
+const dashChart = `<svg viewBox="0 0 40 40" class="illus-svg" aria-hidden="true">
+  <path d="M6 34h28" ${S} opacity=".6"/>
+  <path d="M10 27l7-8 6 5 8-11" ${S}/>
+</svg>`;
+
+const ILLUS = { chest, boxes, reports, dashCoins, dashDome, dashChart };
+
+global.Illus = {
+  /* الرسومات بتظهر بس لما تُفعّل من البناء (--illus) — لحد ما يعتمدها */
+  on() { return !!(global.APP_CONFIG && global.APP_CONFIG.illus); },
+  get(name) { return ILLUS[name] || ''; },
+  el(name, size) {
+    if (!global.Illus.on()) return '';
+    const s = ILLUS[name];
+    if (!s) return '';
+    return '<span class="' + (size === 'sm' ? 'illus sm' : 'illus') + '">' + s + '</span>';
+  }
+};
+})(window);
+
 /* ---- xlsx.js ---- */
 /* =========================================================================
    xlsx.js — قراءة ملفات Excel (.xlsx) و CSV داخل المتصفح بدون أي مكتبات خارجية
@@ -2400,9 +2504,12 @@ function statCard(o) {
 }
 global.statCard = statCard;
 
-function pageHead(title, sub, actions) {
+function pageHead(title, sub, actions, illus) {
   return '<div class="no-print" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;margin-bottom:18px;gap:12px">' +
-    '<div style="min-width:0;flex:1 1 220px"><h1 style="font-size:21px">' + esc(title) + '</h1>' + (sub ? '<div class="muted small" style="margin-top:3px">' + sub + '</div>' : '') + '</div>' +
+    '<div style="min-width:0;flex:1 1 220px">' +
+      '<h1 style="font-size:21px;display:flex;align-items:center;gap:10px">' + esc(title) +
+      (illus && global.Illus ? global.Illus.el(illus) : '') + '</h1>' +
+      (sub ? '<div class="muted small" style="margin-top:3px">' + sub + '</div>' : '') + '</div>' +
     '<div class="row no-print" style="flex:0 1 auto;min-width:0;justify-content:flex-end">' + (actions || '') + '</div></div>';
 }
 global.pageHead = pageHead;
@@ -2546,7 +2653,8 @@ V.dashboard = async function (ctx) {
     pageHead('لوحة التحكم', 'نظرة عامة على الحسابين الماليين — ' + U.fmtDate(U.today()), '') +
     '<div class="split" style="margin-bottom:18px">' +
       '<div class="acct">' +
-        '<div class="acct-h funds">' + icon('funds') + '<h3>حساب السندات والصناديق</h3><span class="tag">حساب مستقل</span></div>' +
+        '<div class="acct-h funds">' + icon('funds') + '<h3>حساب السندات والصناديق</h3><span class="tag">حساب مستقل</span>' +
+          '<span class="acct-illus">' + global.Illus.el('dashCoins', 'sm') + global.Illus.el('dashChart', 'sm') + '</span></div>' +
         '<div class="acct-b"><div class="stats" style="grid-template-columns:1fr 1fr;gap:10px">' +
           statCard({ label: 'إجمالي التبرعات', value: U.fmtMoney(fAll.totalDonations), sub: U.fmtInt(fAll.donationCount) + ' عملية تبرع', icon: 'coins', tone: '' }) +
           statCard({ label: 'إجمالي المصروفات', value: U.fmtMoney(fAll.totalExpenses), sub: U.fmtInt(fAll.expenseCount) + ' عملية صرف', icon: 'down', tone: 'danger' }) +
@@ -2555,7 +2663,8 @@ V.dashboard = async function (ctx) {
         '</div></div>' +
       '</div>' +
       '<div class="acct">' +
-        '<div class="acct-h itikaf">' + icon('itikaf') + '<h3>حساب الاعتكاف</h3><span class="tag">حساب مستقل</span></div>' +
+        '<div class="acct-h itikaf">' + icon('itikaf') + '<h3>حساب الاعتكاف</h3><span class="tag">حساب مستقل</span>' +
+          '<span class="acct-illus">' + global.Illus.el('dashDome', 'sm') + '</span></div>' +
         '<div class="acct-b"><div class="stats" style="grid-template-columns:1fr 1fr;gap:10px">' +
           statCard({ label: 'إجمالي الاشتراكات', value: U.fmtMoney(iAll.totalPayments), sub: U.fmtInt(iAll.paymentCount) + ' دفعة', icon: 'coins', tone: 'itikaf' }) +
           statCard({ label: 'إجمالي المصروفات', value: U.fmtMoney(iAll.totalExpenses), sub: U.fmtInt(iAll.expenseCount) + ' عملية صرف', icon: 'down', tone: 'danger' }) +
@@ -2963,7 +3072,7 @@ V.funds = async function (ctx) {
   if (!list.length) cards = '<div class="card"><div class="card-b">' + UI.emptyState(showArchived ? 'لا توجد صناديق مؤرشفة' : 'لا توجد صناديق', 'أضف صندوقًا جديدًا للبدء', 'funds') + '</div></div>';
 
   const html = pageHead('إدارة السندات والصناديق', 'الصناديق الخيرية وأرصدتها — حساب السندات والصناديق',
-    '<div class="pill-tabs" style="margin-inline-end:6px"><a href="#/funds" style="text-decoration:none"><button class="' + (showArchived ? '' : 'on') + '">النشطة</button></a><a href="#/funds?archived=1" style="text-decoration:none"><button class="' + (showArchived ? 'on' : '') + '">المؤرشفة</button></a></div>' + actions) +
+    '<div class="pill-tabs" style="margin-inline-end:6px"><a href="#/funds" style="text-decoration:none"><button class="' + (showArchived ? '' : 'on') + '">النشطة</button></a><a href="#/funds?archived=1" style="text-decoration:none"><button class="' + (showArchived ? 'on' : '') + '">المؤرشفة</button></a></div>' + actions, 'boxes') +
     printHead('أرصدة الصناديق', 'كل الفترات') +
     '<div class="stats" style="margin-bottom:18px">' +
       statCard({ label: 'إجمالي التبرعات', value: U.fmtMoney(totals.totalDonations), sub: U.fmtInt(totals.donationCount) + ' عملية', icon: 'coins' }) +
@@ -3087,7 +3196,7 @@ V.cashCount = async function (ctx) {
 
   const html = pageHead('جرد الخزنة', 'مطابقة الرصيد الدفتري لكل صندوق مع النقدية الفعلية — تُحفظ كسجل بتاريخه',
     (canAdd ? '<button class="btn primary" data-new-count>' + icon('plus', 'ic-sm') + ' جرد جديد</button>' : '') +
-    '<button class="btn" data-print>' + icon('print', 'ic-sm') + ' طباعة</button>') +
+    '<button class="btn" data-print>' + icon('print', 'ic-sm') + ' طباعة</button>', 'chest') +
     printHead('جرد الخزنة', 'كل الفترات') +
     '<div class="stats" style="margin-bottom:16px">' +
       statCard({ label: 'عدد عمليات الجرد', value: U.fmtInt(counts.length), sub: counts.length ? 'آخر جرد: ' + U.fmtDate(lastCount.date) : 'لسه مفيش جرد', icon: 'wallet' }) +
@@ -4703,7 +4812,7 @@ V.reports = async function (ctx) {
 
   const head = pageHead('تجميع الحسابات والتقارير', 'مركز المراجعة المالية — تقارير مستقلة لكل حساب',
     (canExport ? '<button class="btn" data-excel>' + icon('download', 'ic-sm') + ' Excel</button><button class="btn" data-csv>' + icon('download', 'ic-sm') + ' CSV</button>' : '') +
-    '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>');
+    '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>', 'reports');
 
   const tabs = '<div class="tabs no-print">' +
     [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf'], ['compare', 'مقارنة شهرية', 'calendar']]
@@ -5966,6 +6075,9 @@ const App = {
           '<div><h2 id="page-title">' + esc(mosque) + '</h2><div class="crumb" id="page-crumb">لوحة التحكم · ' + U.fmtDate(U.today()) + '</div></div>' +
           '<div class="spacer"></div>' +
           '<div class="tb-search"><input id="tb-q" placeholder="ابحث برقم السند…" aria-label="البحث برقم العملية"><button id="tb-go" title="بحث">' + icon('search', 'ic-sm') + '</button></div>' +
+          '<button class="tb-mode" id="tb-mode" title="تبديل الوضع الفاتح/الغامق" aria-label="تبديل الوضع الفاتح/الغامق">' +
+            '<span class="tb-mode-sun"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg></span>' +
+            '<span class="tb-mode-moon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5z"/></svg></span></button>' +
           '<div class="small muted nowrap" style="display:flex;align-items:center;gap:7px">' + icon('user', 'ic-sm') + esc(u.name) + '</div>' +
         '</header>' +
         '<main class="content" id="view"></main>' +
@@ -5977,6 +6089,12 @@ const App = {
     const acctBtn = app.querySelector('[data-account]');
     if (acctBtn) acctBtn.onclick = () => { document.body.classList.remove('sb-open'); location.hash = '#/account'; };
     app.querySelector('[data-menu]').onclick = () => document.body.classList.toggle('sb-open');
+    const modeBtn = app.querySelector('#tb-mode');
+    if (modeBtn) {
+      const syncMode = () => { modeBtn.setAttribute('data-mode', (global.Theme.current().mode === 'dark') ? 'dark' : 'light'); };
+      syncMode();
+      modeBtn.onclick = () => { global.Theme.toggleMode(); syncMode(); };
+    }
     const tbq = app.querySelector('#tb-q');
     const tbgo = () => { const v = tbq.value.trim(); if (v) location.hash = '#/find?q=' + encodeURIComponent(v); };
     app.querySelector('#tb-go').onclick = tbgo;
