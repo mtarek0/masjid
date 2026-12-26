@@ -737,7 +737,7 @@ const SupabaseAuth = {
     if (!res.ok) {
       const raw = String(d.error_description || d.msg || d.message || '');
       if (/expired|invalid|not found/i.test(raw)) throw new Error('الرابط منتهي أو غير صالح — اطلب رابطًا جديدًا');
-      if (/weak|password/i.test(raw)) throw new Error('كلمة المرور ضعيفة — ٨ أحرف على الأقل بحروف وأرقام');
+      if (/weak|password/i.test(raw)) throw new Error('كلمة المرور ضعيفة — لازم ٦ أحرف على الأقل');
       throw new Error(raw || 'تعذر تعيين كلمة المرور');
     }
     return true;
@@ -998,8 +998,7 @@ const Svc = {
       const email = String(input.email || '').trim().toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('البريد الإلكتروني غير صحيح');
       const pass = input.password || '';
-      if (pass.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
-      if (!/[A-Za-z]/.test(pass) || !/[0-9]/.test(pass)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+      if (pass.length < 6) throw new Error('كلمة المرور ٦ أحرف على الأقل');
       const users0 = await DB.all('users');
       if (users0.some(u => (u.username || '').toLowerCase() === username)) throw new Error('اسم الدخول مستخدم بالفعل');
       const saved0 = await DB.adapter.rpc('app_admin_create_staff', {
@@ -1011,7 +1010,7 @@ const Svc = {
       await Audit.log('create', 'users', out0.id, null, { name: name, email: email, role: out0.role, active: out0.active });
       return out0;
     }
-    if (!input.password || input.password.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
+    if (!input.password || input.password.length < 6) throw new Error('كلمة المرور ٦ أحرف على الأقل');
     const users = await DB.all('users');
     if (users.some(u => (u.username || '').toLowerCase() === username)) throw new Error('اسم الدخول مستخدم بالفعل');
     const h = await Crypto.hash(input.password);
@@ -1033,8 +1032,7 @@ const Svc = {
     if (patch.permissions !== undefined) upd.permissions = patch.permissions;
     if (patch.active !== undefined) upd.active = !!patch.active;
     if (newPassword) {
-      if (newPassword.length < 8) throw new Error('كلمة المرور ٨ أحرف على الأقل');
-      if (!/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+      if (newPassword.length < 6) throw new Error('كلمة المرور ٦ أحرف على الأقل');
       if (DB.remote) {
         await DB.adapter.rpc('app_admin_set_password', { p_user_id: id, p_password: newPassword });
       } else {
@@ -1080,8 +1078,7 @@ const Svc = {
     if (DB.remote && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw new Error('البريد الإلكتروني غير صحيح');
     if (!mail) throw new Error('اكتب البريد الإلكتروني أو اسم الدخول');
     if (!c) throw new Error('اكتب كود الاسترجاع');
-    if (nw.length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
-    if (!/[A-Za-z]/.test(nw) || !/[0-9]/.test(nw)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+    if (nw.length < 6) throw new Error('كلمة المرور الجديدة ٦ أحرف على الأقل');
     if (DB.remote) {
       await DB.adapter.rpc('app_recover_with_code', { p_email: mail, p_code: c, p_new: nw });
       return true;
@@ -1102,8 +1099,7 @@ const Svc = {
     const cur = String(currentPassword || '');
     const nw = String(newPassword || '');
     if (!cur) throw new Error('اكتب كلمة المرور الحالية');
-    if (nw.length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
-    if (!/[A-Za-z]/.test(nw) || !/[0-9]/.test(nw)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+    if (nw.length < 6) throw new Error('كلمة المرور الجديدة ٦ أحرف على الأقل');
     if (nw === cur) throw new Error('كلمة المرور الجديدة مطابقة للحالية');
     if (DB.remote) {
       await DB.adapter.rpc('app_self_set_password', { p_current: cur, p_new: nw });
@@ -3261,7 +3257,7 @@ function userForm(rec, onDone) {
       { req: true, help: rec ? 'البريد ثابت من هنا. تغييره يتم من لوحة Supabase فقط.' : 'بهذا البريد يدخل المستخدم. الحساب يُنشأ الآن من داخل الموقع بدون فتح Supabase' })
     : UI.field('اسم الدخول', '<input class="input" id="u-user" value="' + esc(rec ? rec.username : '') + '"' + (rec ? ' disabled' : '') + ' placeholder="حروف إنجليزية صغيرة">', { req: true });
   const passField = UI.field(rec ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور',
-    '<div class="row" style="gap:8px;flex-wrap:nowrap"><input type="password" class="input" id="u-pass" autocomplete="new-password" style="flex:1" placeholder="' + (rec ? 'اتركها فارغة للإبقاء على الحالية' : '٨ أحرف على الأقل، حروف وأرقام') + '">' +
+    '<div class="row" style="gap:8px;flex-wrap:nowrap"><input type="password" class="input" id="u-pass" autocomplete="new-password" style="flex:1" placeholder="' + (rec ? 'اتركها فارغة للإبقاء على الحالية' : '٦ أحرف على الأقل') + '">' +
     '<button type="button" class="btn icon sm" data-gen title="توليد كلمة مرور قوية">' + icon('lock', 'ic-sm') + '</button>' +
     '<button type="button" class="btn icon sm" data-eye title="إظهار / إخفاء">' + icon('eye', 'ic-sm') + '</button></div>',
     { help: rec ? 'إعادة التعيين تُطبَّق فورًا على حساب الدخول' : 'تُخزَّن مشفرة في Supabase Auth — احفظها وسلّمها للمستخدم' });
@@ -3357,7 +3353,7 @@ V.account = async function (ctx) {
       '</div></div>' +
       '<div class="card"><div class="card-h"><h3>تغيير كلمة المرور</h3></div><div class="card-b">' +
         UI.field('كلمة المرور الحالية', '<input type="password" class="input" id="p-cur" autocomplete="current-password" placeholder="كلمة المرور التي تدخل بها الآن">', { req: true }) +
-        UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="p-new" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">', { req: true }) +
+        UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="p-new" autocomplete="new-password" placeholder="٦ أحرف على الأقل">', { req: true }) +
         UI.field('تأكيد كلمة المرور الجديدة', '<input type="password" class="input" id="p-new2" autocomplete="new-password" placeholder="أعد كتابتها">', { req: true }) +
         '<div class="row" style="margin-top:6px"><button class="btn primary" id="p-save">' + icon('check', 'ic-sm') + ' تغيير كلمة المرور</button></div>' +
         '<div class="small muted" style="margin-top:10px">' + (isRemote
@@ -3914,7 +3910,7 @@ const App = {
       '<div>كود الاسترجاع بيتعمل من صفحة «حسابي» وأنت داخل. لو مش معاك كود، استخدم رابط البريد أو راجع المدير الرئيسي.</div></div>' +
       UI.field('البريد الإلكتروني', '<input class="input" id="r-mail" dir="ltr" autocomplete="username" value="' + esc(prefill || '') + '" placeholder="name@example.com">', { req: true }) +
       UI.field('كود الاسترجاع', '<input class="input" id="r-code" dir="ltr" placeholder="XXXX-XXXX-XXXX">', { req: true }) +
-      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="r-new" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">', { req: true }) +
+      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="r-new" autocomplete="new-password" placeholder="٦ أحرف على الأقل">', { req: true }) +
       UI.field('تأكيد كلمة المرور الجديدة', '<input type="password" class="input" id="r-new2" autocomplete="new-password" placeholder="أعد كتابتها">', { req: true });
     const footer = document.createElement('div');
     footer.className = 'row'; footer.style.width = '100%';
@@ -3962,7 +3958,7 @@ const App = {
       '<h1>تعيين كلمة مرور جديدة</h1>' +
       '<div class="sub">اختر كلمة مرور جديدة لحسابك ثم ادخل بها</div>' +
       '<div class="form-grid" style="grid-template-columns:1fr">' +
-      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="n-pass" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">') +
+      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="n-pass" autocomplete="new-password" placeholder="٦ أحرف على الأقل">') +
       UI.field('تأكيد كلمة المرور', '<input type="password" class="input" id="n-pass2" autocomplete="new-password" placeholder="أعد كتابتها">') +
       '</div>' +
       '<button class="btn primary wide" style="margin-top:16px" data-save-pass>حفظ كلمة المرور</button>' +
@@ -3972,7 +3968,7 @@ const App = {
     app.querySelector('[data-cancel]').onclick = () => { history.replaceState(null, '', location.pathname); this.renderLogin(); };
     save.onclick = async () => {
       const a = p1.value, b = p2.value;
-      if (!a || a.length < 8) return UI.toast('كلمة المرور ٨ أحرف على الأقل', 'err');
+      if (!a || a.length < 6) return UI.toast('كلمة المرور ٦ أحرف على الأقل', 'err');
       if (a !== b) return UI.toast('كلمتا المرور غير متطابقتين', 'err');
       save.disabled = true;
       try {
