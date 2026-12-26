@@ -1711,7 +1711,8 @@ const Q = {
     const fresh = !force && Q._core && Q._coreVer === ver && (Date.now() - Q._coreAt) < 30000;
     if (fresh) return Q._core;
     const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines'];
-    const vals = await Promise.all(keys.map(k => DB.all(k)));
+    // أي جدول ممنوع على المستخدم الحالي يرجع فاضي بدل ما يوقف الشاشة كلها
+    const vals = await Promise.all(keys.map(k => DB.all(k).catch(e => { console.warn('تعذّر تحميل ' + k + ': ' + e.message); return []; })));
     const data = { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9], cashCounts: vals[10], cashCountLines: vals[11] };
     Q._core = data; Q._coreVer = DB.version(); Q._coreAt = Date.now();
     return data;
