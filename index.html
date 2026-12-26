@@ -492,6 +492,18 @@ html.dark input.readonly{background:#17252e}
   body.rc-printing .receipt{box-shadow:none;border-radius:0;max-width:none;padding:0}
   body.rc-printing .no-print{display:none !important}
 }
+/* ---------- تنبيه الحد الأدنى للرصيد ---------- */
+.lowbal{align-items:flex-start}
+.low-chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--danger);color:var(--danger);
+  border-radius:20px;padding:4px 11px;font-size:12px;font-weight:700;text-decoration:none}
+.low-chip:hover{background:var(--danger-l)}
+.cmp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px}
+.cmp-card{background:#f8fafb;border:1px solid var(--line-2);border-radius:12px;padding:12px 14px}
+.cmp-card .k{font-size:11.5px;color:var(--muted)}
+.cmp-card .v{font-size:19px;font-weight:800;margin-top:2px}
+.cmp-up{color:var(--ok);font-weight:700}
+.cmp-down{color:var(--danger);font-weight:700}
+.cmp-flat{color:var(--muted);font-weight:700}
 
 </style>
 </head>
@@ -1243,6 +1255,7 @@ const Svc = {
     const row = {
       id: U.uid('fnd'), name, description: input.description || '',
       active: input.active !== false, archived: false, account_type: ACCOUNT_FUNDS,
+      min_balance: Math.max(0, U.toMinor(input.min_balance || 0) || 0),
       created_at: U.nowISO(), created_by: Session.user ? Session.user.id : null
     };
     const saved = await DB.insert('funds', row);
@@ -1254,6 +1267,7 @@ const Svc = {
     if (!before) throw new Error('الصندوق غير موجود');
     const upd = {};
     ['name', 'description', 'active'].forEach(k => { if (patch[k] !== undefined) upd[k] = patch[k]; });
+    if (patch.min_balance !== undefined) upd.min_balance = Math.max(0, U.toMinor(patch.min_balance || 0) || 0);
     if (upd.name !== undefined) {
       upd.name = String(upd.name).trim();
       if (!upd.name) throw new Error('اسم الصندوق مطلوب');
@@ -1660,7 +1674,9 @@ const Q = {
       const e = expenses.filter(x => x.fund_id === f.id);
       const totalDon = U.sum(d, x => x.amount);
       const totalExp = U.sum(e, x => x.amount);
-      return { fund: f, donations: d, expenses: e, donationCount: d.length, expenseCount: e.length, totalDonations: totalDon, totalExpenses: totalExp, balance: totalDon - totalExp };
+      const balance = totalDon - totalExp;
+      const min = Number(f.min_balance || 0);
+      return { fund: f, donations: d, expenses: e, donationCount: d.length, expenseCount: e.length, totalDonations: totalDon, totalExpenses: totalExp, balance: balance, minBalance: min, low: min > 0 && balance < min, shortfall: min > 0 && balance < min ? min - balance : 0 };
     });
   },
   fundsSummary(data, from, to) {
@@ -2532,6 +2548,15 @@ V.dashboard = async function (ctx) {
         '</div></div>' +
       '</div>' +
     '</div>' +
+    (() => {
+      const low = balances.filter(b => b.low);
+      if (!low.length) return '';
+      return '<div class="alert danger lowbal" style="margin-bottom:18px">' + icon('alert') +
+        '<div style="width:100%"><b>تنبيه: ' + U.fmtInt(low.length) + ' صندوق تحت الحد الأدنى</b>' +
+        '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">' +
+        low.map(b => '<a class="low-chip" href="#/funds/' + b.fund.id + '">' + esc(b.fund.name) + ' — الرصيد ' + U.fmtMoney(b.balance, false) + ' (الحد ' + U.fmtMoney(b.minBalance, false) + ')</a>').join('') +
+        '</div></div></div>';
+    })() +
     '<div class="alert info" style="margin-bottom:18px">' + icon('alert') + '<div><b>الحسابان منفصلان تمامًا:</b> لا تُدمج إيرادات أو مصروفات أو أرصدة حساب السندات والصناديق مع حساب الاعتكاف في أي تقرير أو إجمالي. الملخص أعلاه للمتابعة فقط.</div></div>' +
 
     '<div class="grid" style="grid-template-columns:1.5fr 1fr;margin-bottom:18px">' +
@@ -2889,6 +2914,7 @@ V.funds = async function (ctx) {
       '<div class="card-h" style="gap:8px">' + icon('funds', 'ic-sm') +
       '<h3 style="font-size:14px">' + esc(b.fund.name) + '</h3>' +
       (b.fund.archived ? '<span class="badge">مؤرشف</span>' : b.fund.active ? '<span class="badge ok">نشط</span>' : '<span class="badge warn">موقوف</span>') +
+      (b.low ? '<span class="badge danger" title="الرصيد أقل من الحد الأدنى">تحت الحد الأدنى</span>' : '') +
       '<span class="hint" style="margin-inline-start:auto">' + U.fmtInt(b.donationCount) + ' تبرع</span></div>' +
       '<div class="card-b" style="padding:14px 16px">' +
         (b.fund.description ? '<div class="small muted" style="margin-bottom:10px;min-height:20px">' + esc(b.fund.description) + '</div>' : '') +
@@ -2897,7 +2923,8 @@ V.funds = async function (ctx) {
           '<div class="kv"><div class="k">إجمالي المصروفات</div><div class="v" style="color:var(--danger)">' + U.fmtMoney(b.totalExpenses) + '</div></div>' +
         '</div>' +
         '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid var(--line-2)">' +
-          '<div><div class="small muted">رصيد الصندوق</div><div style="font-weight:800;font-size:17px;color:var(--gold)">' + U.fmtMoney(b.balance) + '</div></div>' +
+          '<div><div class="small muted">رصيد الصندوق</div><div style="font-weight:800;font-size:17px;color:' + (b.low ? 'var(--danger)' : 'var(--gold)') + '">' + U.fmtMoney(b.balance) + '</div>' +
+            (b.low ? '<div class="small" style="color:var(--danger);font-weight:700">ناقص ' + U.fmtMoney(b.shortfall, false) + ' عن الحد الأدنى (' + U.fmtMoney(b.minBalance, false) + ')</div>' : '') + '</div>' +
           '<div class="row" style="gap:5px">' +
             '<a class="btn sm" href="#/funds/' + b.fund.id + '">التفاصيل</a>' +
             (canEdit ? '<button class="btn icon sm" data-edit="' + b.fund.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>' : '') +
@@ -2961,6 +2988,7 @@ function fundForm(rec, onDone) {
   body.innerHTML = '<div class="form-grid">' +
     UI.field('اسم الصندوق', '<input class="input" id="f-name" value="' + esc(rec ? rec.name : '') + '">', { req: true, full: true }) +
     UI.field('وصف الصندوق', '<textarea class="input" id="f-desc" rows="2">' + esc(rec ? rec.description : '') + '</textarea>', { full: true }) +
+    UI.field('الحد الأدنى للرصيد (تنبيه)', '<input class="input num" id="f-min" inputmode="decimal" placeholder="0 = بدون تنبيه" value="' + (rec && rec.min_balance ? (rec.min_balance / 100) : '') + '">', { help: 'لو رصيد الصندوق نزل تحت الرقم ده، النظام ينبّهك في لوحة التحكم وقائمة الصناديق.' }) +
     UI.field('الحالة', '<label class="row" style="gap:8px;font-weight:500"><input type="checkbox" id="f-active" ' + (!rec || rec.active ? 'checked' : '') + '> صندوق نشط (يظهر في قوائم التسجيل)</label>', { full: true }) +
     '</div>';
   const footer = document.createElement('div');
@@ -2968,7 +2996,7 @@ function fundForm(rec, onDone) {
   footer.innerHTML = '<button class="btn primary" data-save>حفظ</button><button class="btn" data-close>إلغاء</button>';
   const m = UI.modal({ title: rec ? 'تعديل صندوق' : 'صندوق جديد', body: body, footer: footer });
   footer.querySelector('[data-save]').onclick = async () => {
-    const payload = { name: body.querySelector('#f-name').value, description: body.querySelector('#f-desc').value, active: body.querySelector('#f-active').checked };
+    const payload = { name: body.querySelector('#f-name').value, description: body.querySelector('#f-desc').value, active: body.querySelector('#f-active').checked, min_balance: body.querySelector('#f-min').value };
     try {
       if (rec) await Svc.updateFund(rec.id, payload); else await Svc.createFund(payload);
       UI.toast('تم الحفظ'); m.close(); onDone();
@@ -4635,11 +4663,11 @@ V.reports = async function (ctx) {
     '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>');
 
   const tabs = '<div class="tabs no-print">' +
-    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf']]
+    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf'], ['compare', 'مقارنة شهرية', 'calendar']]
       .map(t => '<button class="tab ' + (R.tab === t[0] ? 'on' + (t[0] === 'itikaf' ? ' itikaf' : '') : '') + '" data-tab="' + t[0] + '">' + icon(t[2], 'ic-sm') + ' ' + t[1] + '</button>').join('') +
     '</div>';
 
-  const filters = '<div class="card no-print" style="margin-bottom:14px"><div class="card-b" style="padding:14px">' +
+  const filters = R.tab === 'compare' ? compareFilters() : '<div class="card no-print" style="margin-bottom:14px"><div class="card-b" style="padding:14px">' +
     '<div class="filters" style="grid-template-columns:repeat(4,minmax(0,1fr))">' +
     UI.field('من تاريخ', '<input type="date" class="input" data-f="from" value="' + esc(R.from) + '">') +
     UI.field('إلى تاريخ', '<input type="date" class="input" data-f="to" value="' + esc(R.to) + '">') +
@@ -4656,12 +4684,17 @@ V.reports = async function (ctx) {
   if (R.tab === 'general') body = generalReport(data, period);
   else if (R.tab === 'funds') body = fundsReport(data, period, fundMap);
   else if (R.tab === 'fitr') body = fitrReport(data, period);
+  else if (R.tab === 'compare') body = compareReport(data);
   else body = itikafReport(data, period);
 
   ctx.set(head + tabs + filters + body);
   const root = ctx.root, rerender = () => V.reports(ctx);
   root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { R.tab = b.dataset.tab; R.cat = ''; rerender(); });
   applyPeriod(root, R, rerender);
+  const cmSel = root.querySelector('#cmp-month');
+  if (cmSel) cmSel.onchange = e => { CMP.month = e.target.value; rerender(); };
+  const cmReset = root.querySelector('[data-cmp-reset]');
+  if (cmReset) cmReset.onclick = () => { CMP.month = ''; rerender(); };
   const f = root.querySelector('#fund'); if (f) f.onchange = e => { R.fund = e.target.value; rerender(); };
   const c = root.querySelector('#cat'); if (c) c.onchange = e => { R.cat = e.target.value; rerender(); };
   const dq = root.querySelector('[data-donor]'); if (dq) dq.oninput = U.debounce(() => { R.donor = dq.value; rerender(); }, 280);
@@ -4672,6 +4705,133 @@ V.reports = async function (ctx) {
     root.querySelector('[data-csv]').onclick = () => exportReportCSV(data);
   }
 };
+
+
+/* ------------------------------ المقارنة الشهرية ------------------------------ */
+const CMP = { month: '' }; // '' = الشهر الحالي
+
+function cmpMonthKey() {
+  if (CMP.month) return CMP.month;
+  return U.dateToISO(new Date()).slice(0, 7);
+}
+function shiftMonth(key, delta) {
+  const y = Number(key.slice(0, 4)), m = Number(key.slice(5, 7)) - 1;
+  const d = new Date(y, m + delta, 1);
+  return U.dateToISO(d).slice(0, 7);
+}
+function inMonth(dateStr, key) { return String(dateStr || '').slice(0, 7) === key; }
+function pctChange(cur, prev) {
+  if (!prev) return cur ? null : 0;
+  return ((cur - prev) / Math.abs(prev)) * 100;
+}
+function pctCell(cur, prev) {
+  const p = pctChange(cur, prev);
+  if (p === null) return '<span class="cmp-flat">جديد</span>';
+  if (!p) return '<span class="cmp-flat">0%</span>';
+  const cls = p > 0 ? 'cmp-up' : 'cmp-down';
+  const arrow = p > 0 ? '▲' : '▼';
+  return '<span class="' + cls + '">' + arrow + ' ' + Math.abs(p).toFixed(1) + '%</span>';
+}
+
+function compareFilters() {
+  const key = cmpMonthKey();
+  const opts = [];
+  const now = new Date();
+  for (let i = 0; i < 24; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const k = U.dateToISO(d).slice(0, 7);
+    opts.push({ value: k, label: U.monthName(k) });
+  }
+  return '<div class="card no-print" style="margin-bottom:14px"><div class="card-b" style="padding:14px">' +
+    '<div class="filters" style="grid-template-columns:repeat(2,minmax(0,1fr))">' +
+    UI.field('الشهر اللي تقارنه', UI.selectHtml('cmp-month', opts, key)) +
+    '<div class="actions"><button class="btn sm" data-cmp-reset>الشهر الحالي</button></div>' +
+    '</div><div class="small muted" style="margin-top:8px">المقارنة دايمًا: الشهر المختار ↔ الشهر اللي قبله ↔ نفس الشهر من السنة اللي فاتت (لو فيه بيانات).</div>' +
+    '</div></div>';
+}
+
+function compareReport(data) {
+  const key = cmpMonthKey();
+  const prevKey = shiftMonth(key, -1);
+  const yearAgoKey = shiftMonth(key, -12);
+  const label = U.monthName(key), prevLabel = U.monthName(prevKey), yaLabel = U.monthName(yearAgoKey);
+
+  const donations = Q.posted(data.donations);
+  const fundExp = Q.posted(data.fundExpenses);
+  const pay = Q.posted(data.payments);
+  const itkExp = Q.posted(data.itikafExpenses);
+  const sum = (arr, k) => U.sum(arr.filter(r => inMonth(r.date, k)), r => r.amount);
+
+  const curD = sum(donations, key), prevD = sum(donations, prevKey), yaD = sum(donations, yearAgoKey);
+  const curE = sum(fundExp, key), prevE = sum(fundExp, prevKey), yaE = sum(fundExp, yearAgoKey);
+  const curP = sum(pay, key), prevP = sum(pay, prevKey), yaP = sum(pay, yearAgoKey);
+  const curI = sum(itkExp, key), prevI = sum(itkExp, prevKey), yaI = sum(itkExp, yearAgoKey);
+  const hasYa = (yaD + yaE + yaP + yaI) > 0;
+
+  const fundRows = data.funds.map(f => {
+    const dcur = U.sum(donations.filter(r => r.fund_id === f.id && inMonth(r.date, key)), r => r.amount);
+    const dprev = U.sum(donations.filter(r => r.fund_id === f.id && inMonth(r.date, prevKey)), r => r.amount);
+    const dya = U.sum(donations.filter(r => r.fund_id === f.id && inMonth(r.date, yearAgoKey)), r => r.amount);
+    const ecur = U.sum(fundExp.filter(r => r.fund_id === f.id && inMonth(r.date, key)), r => r.amount);
+    const eprev = U.sum(fundExp.filter(r => r.fund_id === f.id && inMonth(r.date, prevKey)), r => r.amount);
+    const eya = U.sum(fundExp.filter(r => r.fund_id === f.id && inMonth(r.date, yearAgoKey)), r => r.amount);
+    return { name: f.name, id: f.id, dcur, dprev, dya, ecur, eprev, eya, ncur: dcur - ecur, nprev: dprev - eprev, nya: dya - eya };
+  }).filter(r => r.dcur || r.dprev || r.dya || r.ecur || r.eprev || r.eya);
+
+  const catRows = data.fundCats.map(c => {
+    const cur = U.sum(fundExp.filter(r => r.category_id === c.id && inMonth(r.date, key)), r => r.amount);
+    const prev = U.sum(fundExp.filter(r => r.category_id === c.id && inMonth(r.date, prevKey)), r => r.amount);
+    const ya = U.sum(fundExp.filter(r => r.category_id === c.id && inMonth(r.date, yearAgoKey)), r => r.amount);
+    return { name: c.name, cur, prev, ya };
+  }).filter(r => r.cur || r.prev || r.ya);
+
+  const itkCatRows = data.itikafCats.map(c => {
+    const cur = U.sum(itkExp.filter(r => r.category_id === c.id && inMonth(r.date, key)), r => r.amount);
+    const prev = U.sum(itkExp.filter(r => r.category_id === c.id && inMonth(r.date, prevKey)), r => r.amount);
+    const ya = U.sum(itkExp.filter(r => r.category_id === c.id && inMonth(r.date, yearAgoKey)), r => r.amount);
+    return { name: c.name, cur, prev, ya };
+  }).filter(r => r.cur || r.prev || r.ya);
+
+  const card = (label2, cur, prev, ya) => '<div class="cmp-card"><div class="k">' + label2 + '</div>' +
+    '<div class="v">' + U.fmtMoney(cur) + '</div>' +
+    '<div class="small muted">' + prevLabel + ': ' + U.fmtMoney(prev, false) + ' · التغيير ' + pctCell(cur, prev) + '</div>' +
+    (hasYa ? '<div class="small muted">' + yaLabel + ': ' + U.fmtMoney(ya, false) + ' · ' + pctCell(cur, ya) + '</div>' : '') + '</div>';
+
+  const tHead = '<thead><tr><th>البند</th><th class="num">' + label + '</th><th class="num">' + prevLabel + '</th><th class="num">التغيير</th>' +
+    (hasYa ? '<th class="num">' + yaLabel + '</th><th class="num">مقارنة بالسنة الماضية</th>' : '') + '</tr></thead>';
+
+  return '<div class="report-frame">' +
+    reportHead('تقرير المقارنة الشهرية', 'حركة الحسابين شهر بشهر — ' + label + ' مقابل ' + prevLabel + (hasYa ? ' و' + yaLabel : ''), label + ' ↔ ' + prevLabel) +
+    '<div class="cmp-grid">' +
+      card('تبرعات السندات والصناديق', curD, prevD, yaD) +
+      card('مصروفات الصناديق', curE, prevE, yaE) +
+      card('صافي الصناديق (تبرعات − مصروفات)', curD - curE, prevD - prevE, yaD - yaE) +
+      card('اشتراكات المعتكفين', curP, prevP, yaP) +
+      card('مصروفات الاعتكاف', curI, prevI, yaI) +
+    '</div>' +
+    '<div class="rp-sec"><h4>الحركة لكل صندوق</h4>' +
+      (fundRows.length ? '<div class="tbl-wrap"><table class="tbl">' + tHead + '<tbody>' +
+        fundRows.map(r => '<tr><td><b>' + esc(r.name) + '</b></td>' +
+          '<td class="num">' + U.fmtMoney(r.dcur, false) + '<div class="small muted">صرف ' + U.fmtMoney(r.ecur, false) + '</div></td>' +
+          '<td class="num">' + U.fmtMoney(r.dprev, false) + '<div class="small muted">صرف ' + U.fmtMoney(r.eprev, false) + '</div></td>' +
+          '<td class="num">' + pctCell(r.dcur, r.dprev) + '</td>' +
+          (hasYa ? '<td class="num">' + U.fmtMoney(r.dya, false) + '<div class="small muted">صرف ' + U.fmtMoney(r.eya, false) + '</div></td><td class="num">' + pctCell(r.dcur, r.dya) + '</td>' : '') +
+          '</tr>').join('') +
+        '</tbody></table></div>' : UI.emptyState('مفيش حركة على الصناديق في الشهور المقارنة', 'جرّب شهر تاني', 'funds')) + '</div>' +
+    '<div class="rp-sec"><h4>مصروفات الصناديق حسب التصنيف</h4>' +
+      (catRows.length ? '<div class="tbl-wrap"><table class="tbl">' + tHead + '<tbody>' +
+        catRows.map(r => '<tr><td>' + esc(r.name) + '</td><td class="num">' + U.fmtMoney(r.cur, false) + '</td><td class="num">' + U.fmtMoney(r.prev, false) + '</td><td class="num">' + pctCell(r.cur, r.prev) + '</td>' +
+          (hasYa ? '<td class="num">' + U.fmtMoney(r.ya, false) + '</td><td class="num">' + pctCell(r.cur, r.ya) + '</td>' : '') + '</tr>').join('') +
+        '</tbody></table></div>' : '<div class="small muted">مفيش مصروفات مصنّفة في الشهور المقارنة.</div>') + '</div>' +
+    (itkCatRows.length ? '<div class="rp-sec"><h4>مصروفات الاعتكاف حسب التصنيف</h4>' +
+      '<div class="tbl-wrap"><table class="tbl">' + tHead + '<tbody>' +
+      itkCatRows.map(r => '<tr><td>' + esc(r.name) + '</td><td class="num">' + U.fmtMoney(r.cur, false) + '</td><td class="num">' + U.fmtMoney(r.prev, false) + '</td><td class="num">' + pctCell(r.cur, r.prev) + '</td>' +
+        (hasYa ? '<td class="num">' + U.fmtMoney(r.ya, false) + '</td><td class="num">' + pctCell(r.cur, r.ya) + '</td>' : '') + '</tr>').join('') +
+      '</tbody></table></div></div>' : '') +
+    '<div class="note-sep">' + icon('alert', 'ic-sm') + ' الحسابان منفصلان في كل الأرقام أعلاه: الصناديق والاعتكاف لا يُجمعان معًا. العمليات الملغاة مستبعدة من الحساب.' +
+    (hasYa ? '' : ' — مفيش بيانات لنفس الشهر من السنة اللي فاتت، فعمود المقارنة السنوية مخفي.') + '</div>' +
+    signBlock() + '</div>';
+}
 
 function monthOptions() { const out = []; const now = new Date(); for (let i = 0; i < 24; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const k = U.dateToISO(d).slice(0, 7); out.push({ value: k, label: U.monthName(k) }); } return out; }
 function yearOptions() { const out = []; const y = new Date().getFullYear(); for (let i = 0; i < 6; i++) out.push({ value: String(y - i), label: String(y - i) }); return out; }
