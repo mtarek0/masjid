@@ -459,6 +459,40 @@ html.dark input.readonly{background:#17252e}
 .cc-minus{color:var(--danger);font-weight:800}
 .cc-tbl tfoot td{font-weight:800;background:#f7fafb}
 
+/* ---------- سند قبض/صرف + البحث برقم العملية ---------- */
+.tb-search{display:flex;align-items:center;gap:0;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-inline-end:12px}
+.tb-search input{border:0;outline:0;padding:7px 11px;font:inherit;font-size:12.5px;width:190px;background:transparent}
+.tb-search button{border:0;background:var(--brand-l);color:var(--brand-d);padding:7px 10px;cursor:pointer;display:grid;place-items:center}
+.receipt-host{position:fixed;inset:0;background:rgba(12,32,38,.55);z-index:120;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:26px 14px;overflow:auto}
+.receipt{background:#fff;width:100%;max-width:620px;border-radius:14px;padding:26px 26px 18px;box-shadow:0 24px 60px rgba(0,0,0,.25)}
+.rc-head{display:flex;align-items:center;gap:12px;border-bottom:2px solid var(--brand);padding-bottom:12px}
+.rc-logo{width:46px;height:46px;border-radius:12px;background:var(--brand-l);color:var(--brand);display:grid;place-items:center;overflow:hidden}
+.rc-logo img{width:100%;height:100%;object-fit:contain}
+.rc-mosque{font-weight:800;font-size:16px}
+.rc-sub{font-size:11.5px;color:var(--muted)}
+.rc-type{margin-inline-start:auto;display:inline-flex;align-items:center;gap:6px;font-weight:800;font-size:12.5px;padding:5px 11px;border-radius:20px;background:var(--brand-l);color:var(--brand-d)}
+.rc-type.danger{background:var(--danger-l);color:var(--danger)}
+.rc-type.itikaf{background:var(--itikaf-l);color:var(--itikaf-d)}
+.rc-code{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 10px;padding:10px 14px;border:1.5px dashed var(--brand);border-radius:12px;background:#f6fbfa}
+.rc-code span{font-size:11.5px;color:var(--muted)}
+.rc-code b{font-size:19px;letter-spacing:.5px;font-variant-numeric:tabular-nums;font-family:ui-monospace,monospace}
+.rc-tbl{width:100%;border-collapse:collapse;font-size:13px}
+.rc-tbl th{text-align:right;width:34%;color:var(--muted);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line-2);vertical-align:top}
+.rc-tbl td{padding:8px 6px;border-bottom:1px solid var(--line-2);font-weight:600}
+.rc-amount{font-size:17px;font-weight:800;color:var(--brand-d)}
+.rc-words{font-weight:600;line-height:1.7}
+.rc-sign{display:flex;justify-content:space-between;gap:24px;margin-top:34px;font-size:12px;color:var(--muted)}
+.rc-sign div{flex:1;text-align:center;border-top:1px dashed #c9d3da;padding-top:8px}
+.rc-foot{margin-top:16px;font-size:10.5px;color:var(--muted-2);text-align:center}
+.rc-void{margin-top:12px;text-align:center;font-weight:800;color:var(--danger);background:var(--danger-l);border-radius:10px;padding:8px}
+.rc-bar{display:flex;gap:10px;margin-top:14px}
+@media print{
+  body.rc-printing > *:not(.receipt-host){display:none !important}
+  body.rc-printing .receipt-host{position:static;background:#fff;padding:0;display:block}
+  body.rc-printing .receipt{box-shadow:none;border-radius:0;max-width:none;padding:0}
+  body.rc-printing .no-print{display:none !important}
+}
+
 </style>
 </head>
 <body>
@@ -2607,7 +2641,7 @@ V.donations = async function (ctx) {
       columns: cols, rows: rows, sortKey: donState.sortKey, sortDir: donState.sortDir,
       emptyText: 'لا توجد تبرعات مطابقة', emptyHint: 'جرّب تغيير الفترة أو البحث، أو سجّل تبرعًا جديدًا', emptyIcon: 'coins',
       rowActions: (r) => {
-        let a = '';
+        let a = '<button class="btn icon sm" data-rc="' + r.id + '" title="طباعة السند">' + icon('receipt', 'ic-sm') + '</button>';
         if (canEdit && r.status !== 'void') a += '<button class="btn icon sm" data-edit="' + r.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>';
         if (canApprove && r.status !== 'void') a += '<button class="btn icon sm danger" data-void="' + r.id + '" title="إلغاء العملية">' + icon('trash', 'ic-sm') + '</button>';
         return a || '<span class="small muted">—</span>';
@@ -2635,6 +2669,12 @@ V.donations = async function (ctx) {
   });
   const addBtn = root.querySelector('[data-add]');
   if (addBtn) addBtn.onclick = () => donationForm(null, data, rerender);
+  root.querySelectorAll('[data-rc]').forEach(b => {
+    b.onclick = () => {
+      const rec = all.find(x => x.id === b.dataset.rc);
+      if (rec) global.receiptForDonation(rec, (fundMap.get(rec.fund_id) || {}).name);
+    };
+  });
   root.querySelectorAll('[data-edit]').forEach(b => {
     b.onclick = () => donationForm(all.find(x => x.id === b.dataset.edit), data, rerender);
   });
@@ -3207,7 +3247,7 @@ V.fundDetail = async function (ctx) {
     UI.table({
       columns: cols, rows: ops, emptyText: 'لا توجد حركات في هذه الفترة', emptyIcon: 'receipt',
       rowActions: (r) => {
-        let a = '';
+        let a = '<button class="btn icon sm" data-rc-op="' + r.type + ':' + r.id + '" title="طباعة السند">' + icon('receipt', 'ic-sm') + '</button>';
         if (r.type === 'تبرع' && canEdit) a += '<button class="btn icon sm" data-edit-don="' + r.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>';
         if (r.type === 'مصروف' && canEdit) a += '<button class="btn icon sm" data-edit-exp="' + r.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>';
         if (canApprove) a += '<button class="btn icon sm danger" data-void="' + r.id + '" data-type="' + r.type + '" title="إلغاء">' + icon('trash', 'ic-sm') + '</button>';
@@ -3227,6 +3267,16 @@ V.fundDetail = async function (ctx) {
   };
   const ae = root.querySelector('[data-add-exp]');
   if (ae) ae.onclick = () => fundExpenseForm(null, data, rerender, fund.id);
+  root.querySelectorAll('[data-rc-op]').forEach(b => b.onclick = () => {
+    const [type, id] = b.dataset.rcOp.split(':');
+    if (type === 'تبرع') {
+      const rec = data.donations.find(x => x.id === id);
+      if (rec) global.receiptForDonation(rec, fund.name);
+    } else {
+      const rec = data.fundExpenses.find(x => x.id === id);
+      if (rec) global.receiptForFundExpense(rec, fund.name, catMap.get(rec.category_id) || rec.category_name);
+    }
+  });
   root.querySelectorAll('[data-edit-don]').forEach(b => b.onclick = () => donationForm(data.donations.find(x => x.id === b.dataset.editDon), data, rerender));
   root.querySelectorAll('[data-edit-exp]').forEach(b => b.onclick = () => fundExpenseForm(data.fundExpenses.find(x => x.id === b.dataset.editExp), data, rerender));
   root.querySelectorAll('[data-void]').forEach(b => b.onclick = async () => {
@@ -3364,7 +3414,7 @@ V.itikaf = async function (ctx) {
         ],
         rows: rows, emptyText: 'لا توجد مصروفات اعتكاف في هذه الفترة', emptyIcon: 'itikaf',
         rowActions: (r) => {
-          let a = '';
+          let a = '<button class="btn icon sm" data-rc-exp="' + r.id + '" title="طباعة السند">' + icon('receipt', 'ic-sm') + '</button>';
           if (canEdit && r.status !== 'void') a += '<button class="btn icon sm" data-edit="' + r.id + '">' + icon('edit', 'ic-sm') + '</button>';
           if (canApprove && r.status !== 'void') a += '<button class="btn icon sm danger" data-void="' + r.id + '">' + icon('trash', 'ic-sm') + '</button>';
           return a || '<span class="small muted">—</span>';
@@ -3424,6 +3474,10 @@ V.itikaf = async function (ctx) {
     const cat = root.querySelector('#cat'); if (cat) cat.onchange = e => { itkState.cat = e.target.value; rerender(); };
     const st = root.querySelector('#status'); if (st) st.onchange = e => { itkState.status = e.target.value; rerender(); };
     applyPeriod(root, itkState, rerender);
+    root.querySelectorAll('[data-rc-exp]').forEach(b => b.onclick = () => {
+      const rec = data.itikafExpenses.find(x => x.id === b.dataset.rcExp);
+      if (rec) global.receiptForItikafExpense(rec, catMap.get(rec.category_id) || rec.category_name);
+    });
     root.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => itikafExpenseForm(data.itikafExpenses.find(x => x.id === b.dataset.edit), data, rerender));
     root.querySelectorAll('[data-void]').forEach(b => b.onclick = async () => {
       const reason = await UI.promptDialog({ title: 'إلغاء مصروف اعتكاف', label: 'سبب الإلغاء', ok: 'تأكيد الإلغاء' });
@@ -3870,7 +3924,8 @@ V.mutakifDetail = async function (ctx) {
           { key: 'user', label: 'المستخدم', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' }
         ],
         rows: payments, emptyText: 'لا توجد دفعات مسجلة لهذا المعتكف', emptyIcon: 'coins',
-        rowActions: (r) => (canEdit ? '<button class="btn icon sm" data-editp="' + r.id + '">' + icon('edit', 'ic-sm') + '</button>' : '') +
+        rowActions: (r) => '<button class="btn icon sm" data-rcpay="' + r.id + '" title="طباعة السند">' + icon('receipt', 'ic-sm') + '</button>' +
+          (canEdit ? '<button class="btn icon sm" data-editp="' + r.id + '">' + icon('edit', 'ic-sm') + '</button>' : '') +
           (canApprove ? '<button class="btn icon sm danger" data-voidp="' + r.id + '">' + icon('trash', 'ic-sm') + '</button>' : ''),
         footer: '<td colspan="2">الإجمالي</td><td class="num">' + U.fmtMoney(total) + '</td><td colspan="2"></td>'
       }) + '</div>' +
@@ -3881,11 +3936,229 @@ V.mutakifDetail = async function (ctx) {
   const ap = root.querySelector('[data-addpay]');
   if (ap) ap.onclick = () => paymentForm(null, m, data, rerender);
   root.querySelector('[data-print]').onclick = () => window.print();
+  root.querySelectorAll('[data-rcpay]').forEach(b => b.onclick = () => {
+    const rec = data.payments.find(x => x.id === b.dataset.rcpay);
+    if (rec) global.receiptForPayment(rec, m.name);
+  });
   root.querySelectorAll('[data-editp]').forEach(b => b.onclick = () => paymentForm(data.payments.find(x => x.id === b.dataset.editp), m, data, rerender));
   root.querySelectorAll('[data-voidp]').forEach(b => b.onclick = async () => {
     const reason = await UI.promptDialog({ title: 'إلغاء دفعة', label: 'سبب الإلغاء', ok: 'تأكيد الإلغاء' });
     if (!reason) return;
     try { await Svc.voidMutakifPayment(b.dataset.voidp, reason); UI.toast('تم الإلغاء'); rerender(); } catch (e) { UI.toast(e.message, 'err'); }
+  });
+};
+})(window);
+
+/* ---- receipt.js ---- */
+/* =========================================================================
+   receipt.js — أرقام العمليات: سند قبض/صرف للطباعة، والبحث برقم العملية
+   الرقم تسلسلي ثابت لكل سلسلة (تبرعات / مصروفات صناديق / مصروفات اعتكاف /
+   دفعات معتكفين)، لا يتكرر ولا يُعاد استخدامه بعد الإلغاء.
+   ========================================================================= */
+(function (global) {
+'use strict';
+const U = global.U, UI = global.UI, Q = global.Q, Session = global.Session, Settings = global.Settings;
+const esc = U.esc, icon = UI.icon;
+const V = global.Views;
+
+/* ---------------------- تفقيط المبلغ بالعربي ---------------------- */
+const ONES = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة',
+  'عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+const TENS = ['', '', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
+const HUND = ['', 'مئة', 'مئتان', 'ثلاث مئة', 'أربع مئة', 'خمس مئة', 'ست مئة', 'سبع مئة', 'ثمان مئة', 'تسع مئة'];
+
+function three(n) {
+  const out = [];
+  const h = Math.floor(n / 100), r = n % 100;
+  if (h) out.push(HUND[h]);
+  if (r) {
+    if (r < 20) out.push(ONES[r]);
+    else { const t = Math.floor(r / 10), o = r % 10; out.push(o ? ONES[o] + ' و' + TENS[t] : TENS[t]); }
+  }
+  return out.join(' و');
+}
+
+function intWords(n) {
+  if (n === 0) return 'صفر';
+  const parts = [];
+  const groups = [
+    { v: 1000000000, one: 'مليار', two: 'ملياران', few: 'مليارات', many: 'مليار' },
+    { v: 1000000, one: 'مليون', two: 'مليونان', few: 'ملايين', many: 'مليون' },
+    { v: 1000, one: 'ألف', two: 'ألفان', few: 'آلاف', many: 'ألف' }
+  ];
+  let rest = n;
+  groups.forEach(g => {
+    const c = Math.floor(rest / g.v);
+    if (!c) return;
+    rest = rest % g.v;
+    if (c === 1) parts.push(g.one);
+    else if (c === 2) parts.push(g.two);
+    else if (c <= 10) parts.push(three(c) + ' ' + g.few);
+    else parts.push(three(c) + ' ' + g.many);
+  });
+  if (rest) parts.push(three(rest));
+  return parts.join(' و');
+}
+
+/* minor = بالقروش */
+function moneyWords(n, forms) {
+  // forms: { one, two, few, many }
+  if (n === 1) return forms.one;
+  if (n === 2) return forms.two;
+  if (n >= 3 && n <= 10) return intWords(n) + ' ' + forms.few;
+  return intWords(n) + ' ' + forms.many;
+}
+
+U.tafqit = function (minor) {
+  const v = Math.abs(Math.round(Number(minor) || 0));
+  const pounds = Math.floor(v / 100), piasters = v % 100;
+  const EGP = { one: 'جنيه مصري واحد', two: 'جنيهان مصريان', few: 'جنيهات مصرية', many: 'جنيهًا مصريًا' };
+  const PIA = { one: 'قرش واحد', two: 'قرشان', few: 'قروش', many: 'قرشًا' };
+  let s = pounds ? moneyWords(pounds, EGP) : '';
+  if (piasters) s += (s ? ' و' : '') + moneyWords(piasters, PIA);
+  if (!s) s = 'صفر جنيه';
+  s += ' فقط';
+  return (Number(minor) < 0 ? 'سالب ' : '') + s;
+};
+
+/* ---------------------- أنواع السندات ---------------------- */
+const KINDS = {
+  donation: { title: 'سند قبض', partyLabel: 'المتبرع', partyKey: 'donor', color: 'brand', icon: 'coins', sign: 'المتبرع / أمين الصندوق' },
+  fund_expense: { title: 'سند صرف', partyLabel: 'الجهة المستفيدة / البيان', partyKey: 'description', color: 'danger', icon: 'down', sign: 'المستلم / أمين الصندوق' },
+  itikaf_expense: { title: 'سند صرف اعتكاف', partyLabel: 'البيان', partyKey: 'description', color: 'itikaf', icon: 'down', sign: 'المستلم / أمين الصندوق' },
+  mutakif_payment: { title: 'سند قبض اشتراك اعتكاف', partyLabel: 'المعتكف', partyKey: 'mutakif_name', color: 'itikaf', icon: 'coins', sign: 'المعتكف / أمين الصندوق' }
+};
+
+/* فتح سند للطباعة: {kind, code, date, amount, party, place, notes, status, user} */
+function openReceipt(r) {
+  const k = KINDS[r.kind] || KINDS.donation;
+  const voided = r.status === 'void';
+  const host = document.createElement('div');
+  host.id = 'receipt-print';
+  host.className = 'receipt-host';
+  host.innerHTML =
+    '<div class="receipt no-print-wrap">' +
+      '<div class="rc-head">' +
+        '<div class="rc-logo">' + (global.Theme.logoImg('rc-logo-img') || icon('mosque')) + '</div>' +
+        '<div class="rc-who"><div class="rc-mosque">' + esc(Settings.get('mosque_name') || '') + '</div>' +
+          '<div class="rc-sub">' + esc(Settings.get('mosque_address') || 'نظام إدارة الحسابات') + '</div></div>' +
+        '<div class="rc-type ' + k.color + '">' + icon(k.icon) + '<span>' + k.title + '</span></div>' +
+      '</div>' +
+      (voided ? '<div class="rc-void">ملغاة — الرقم محفوظ ولا يُعاد استخدامه</div>' : '') +
+      '<div class="rc-code"><span>رقم السند</span><b dir="ltr">' + esc(r.code || '—') + '</b></div>' +
+      '<table class="rc-tbl">' +
+        '<tr><th>التاريخ</th><td>' + U.fmtDate(r.date) + '</td></tr>' +
+        '<tr><th>' + esc(k.partyLabel) + '</th><td>' + esc(r.party || '—') + '</td></tr>' +
+        (r.place ? '<tr><th>' + esc(r.placeLabel || 'الصندوق') + '</th><td>' + esc(r.place) + '</td></tr>' : '') +
+        '<tr><th>المبلغ</th><td class="rc-amount" dir="ltr">' + U.fmtMoney(r.amount) + '</td></tr>' +
+        '<tr><th>المبلغ كتابةً</th><td class="rc-words">' + esc(U.tafqit(r.amount)) + '</td></tr>' +
+        (r.notes ? '<tr><th>ملاحظات</th><td>' + esc(r.notes) + '</td></tr>' : '') +
+        '<tr><th>الموظف</th><td>' + esc(r.user || '—') + '</td></tr>' +
+      '</table>' +
+      '<div class="rc-sign"><div>' + esc(k.sign.split(' / ')[0]) + '</div><div>' + esc(k.sign.split(' / ')[1] || 'المحاسب') + '</div></div>' +
+      '<div class="rc-foot">هذا السند صادر من نظام حسابات ' + esc(Settings.get('mosque_name') || 'المسجد') + ' — احتفظ به للمراجعة</div>' +
+    '</div>' +
+    '<div class="rc-bar no-print"><button class="btn primary" data-rc-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>' +
+      '<button class="btn" data-rc-close>إغلاق</button></div>';
+  document.body.appendChild(host);
+  document.body.classList.add('rc-open');
+  const close = () => { document.body.classList.remove('rc-open'); document.body.classList.remove('rc-printing'); host.remove(); };
+  host.querySelector('[data-rc-close]').onclick = close;
+  host.querySelector('[data-rc-print]').onclick = () => {
+    document.body.classList.add('rc-printing');
+    setTimeout(() => { window.print(); document.body.classList.remove('rc-printing'); }, 60);
+  };
+  host.addEventListener('click', (e) => { if (e.target === host) close(); });
+  return host;
+}
+global.openReceipt = openReceipt;
+
+/* سند من صف تبرع */
+global.receiptForDonation = function (d, fundName) {
+  return openReceipt({ kind: 'donation', code: d.code, date: d.date, amount: d.amount, party: d.donor, place: fundName || '—', placeLabel: 'الصندوق المستفيد', notes: d.notes, status: d.status, user: d.created_by_name });
+};
+global.receiptForFundExpense = function (e, fundName, catName) {
+  return openReceipt({ kind: 'fund_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: (fundName || '') + (catName ? ' · ' + catName : ''), placeLabel: 'الصندوق / التصنيف', notes: e.notes, status: e.status, user: e.created_by_name });
+};
+global.receiptForItikafExpense = function (e, catName) {
+  return openReceipt({ kind: 'itikaf_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: catName || 'حساب الاعتكاف', placeLabel: 'التصنيف', notes: e.notes, status: e.status, user: e.created_by_name });
+};
+global.receiptForPayment = function (p, mutakifName) {
+  return openReceipt({ kind: 'mutakif_payment', code: p.code, date: p.date, amount: p.amount, party: mutakifName || '', place: 'حساب الاعتكاف', placeLabel: 'الحساب', notes: p.notes, status: p.status, user: p.created_by_name });
+};
+
+/* ---------------------- البحث برقم العملية ---------------------- */
+function collect(data) {
+  const fundMap = new Map(data.funds.map(f => [f.id, f.name]));
+  const catMap = new Map(data.fundCats.map(c => [c.id, c.name]));
+  const ikaMap = new Map(data.itikafCats.map(c => [c.id, c.name]));
+  const mkMap = new Map(data.mutakifeen.map(m => [m.id, m.name]));
+  const out = [];
+  data.donations.forEach(d => out.push({ kind: 'donation', id: d.id, code: d.code, date: d.date, amount: d.amount, party: d.donor, place: fundMap.get(d.fund_id) || '—', status: d.status, user: d.created_by_name, row: d }));
+  data.fundExpenses.forEach(e => out.push({ kind: 'fund_expense', id: e.id, code: e.code, date: e.date, amount: e.amount, party: e.description, place: (fundMap.get(e.fund_id) || '—') + ' · ' + (catMap.get(e.category_id) || e.category_name || ''), status: e.status, user: e.created_by_name, row: e }));
+  data.itikafExpenses.forEach(e => out.push({ kind: 'itikaf_expense', id: e.id, code: e.code, date: e.date, amount: e.amount, party: e.description, place: ikaMap.get(e.category_id) || e.category_name || 'حساب الاعتكاف', status: e.status, user: e.created_by_name, row: e }));
+  data.payments.forEach(p => out.push({ kind: 'mutakif_payment', id: p.id, code: p.code, date: p.date, amount: p.amount, party: mkMap.get(p.mutakif_id) || '', place: 'حساب الاعتكاف', status: p.status, user: p.created_by_name, row: p }));
+  return out;
+}
+
+const TYPE_LABEL = { donation: 'تبرع', fund_expense: 'مصروف صندوق', itikaf_expense: 'مصروف اعتكاف', mutakif_payment: 'دفعة معتكف' };
+
+V.find = async function (ctx) {
+  const data = await Q.loadCore();
+  const q = String(ctx.query.q || '').trim();
+  const all = collect(data);
+  const nq = U.norm(q), dq = U.digits(q).replace(/\s/g, '');
+  let rows = [];
+  if (q) {
+    rows = all.filter(r => {
+      const code = String(r.code || '');
+      if (code && (U.norm(code).includes(nq) || code.replace(/\s/g, '').toLowerCase().includes(dq.toLowerCase()))) return true;
+      return U.norm(r.party).includes(nq) || U.norm(r.place).includes(nq);
+    });
+    rows = U.sortBy(rows, r => String(r.date), 'desc');
+  }
+
+  const html = pageHead('البحث برقم العملية', 'اكتب رقم السند كامل أو جزء منه (مثال: DON-2026-0007) أو اسمًا للبحث في كل الحسابات',
+    '<button class="btn" data-print>' + icon('print', 'ic-sm') + ' طباعة النتائج</button>') +
+    '<div class="card no-print" style="margin-bottom:14px"><div class="card-b" style="padding:14px">' +
+      '<div class="row" style="gap:10px;align-items:flex-end">' +
+        '<div style="flex:1 1 320px">' + UI.field('رقم العملية أو الاسم', '<input class="input" id="find-q" autofocus placeholder="DON-2026-0001" value="' + esc(q) + '">') + '</div>' +
+        '<button class="btn primary" data-find>' + icon('search', 'ic-sm') + ' بحث</button>' +
+      '</div>' +
+      '<div class="small muted" style="margin-top:8px">بيبحث في: التبرعات، مصروفات الصناديق، مصروفات الاعتكاف، دفعات المعتكفين — وبيطابق الأرقام العربية والإنجليزية.</div>' +
+    '</div></div>' +
+    (q ? '<div class="filter-sum">' + icon('search', 'ic-sm') + '<span>النتائج: <b>' + U.fmtInt(rows.length) + '</b></span>' +
+      '<span>الإجمالي: <b>' + U.fmtMoney(U.sum(rows.filter(r => r.status !== 'void'), r => r.amount)) + '</b></span></div>' : '') +
+    (q ? UI.table({
+      columns: [
+        { key: 'code', label: 'رقم العملية', cls: 'nowrap', render: r => '<span class="mono small" dir="ltr">' + esc(r.code) + '</span>' },
+        { key: 'type', label: 'النوع', render: r => '<span class="badge ' + (r.kind === 'donation' || r.kind === 'mutakif_payment' ? 'brand' : 'danger') + '">' + TYPE_LABEL[r.kind] + '</span>' },
+        { key: 'date', label: 'التاريخ', cls: 'nowrap', render: r => U.fmtDate(r.date) },
+        { key: 'party', label: 'الاسم / البيان', render: r => esc(r.party || '—') },
+        { key: 'place', label: 'الصندوق / الحساب', render: r => '<span class="small">' + esc(r.place || '—') + '</span>' },
+        { key: 'amount', label: 'المبلغ', cls: 'num', render: r => '<b>' + U.fmtMoney(r.amount) + '</b>' },
+        { key: 'status', label: 'الحالة', cls: 'nowrap', render: r => r.status === 'void' ? '<span class="badge void">ملغاة</span>' : '<span class="badge ok">مسجلة</span>' }
+      ],
+      rows: rows, emptyText: 'مفيش نتيجة مطابقة', emptyHint: 'جرّب رقمًا أقصر أو اسمًا', emptyIcon: 'search',
+      rowActions: (r) => '<button class="btn sm" data-rc="' + r.kind + ':' + r.id + '">' + icon('receipt', 'ic-sm') + ' السند</button>'
+    }) : '');
+
+  ctx.set(html);
+  const root = ctx.root;
+  const go = (val) => { location.hash = '#/find?q=' + encodeURIComponent(val); };
+  root.querySelector('[data-find]').onclick = () => go(root.querySelector('#find-q').value.trim());
+  root.querySelector('#find-q').onkeydown = (e) => { if (e.key === 'Enter') go(root.querySelector('#find-q').value.trim()); };
+  root.querySelector('[data-print]').onclick = () => window.print();
+  root.querySelectorAll('[data-rc]').forEach(b => {
+    b.onclick = () => {
+      const [kind, id] = b.dataset.rc.split(':');
+      const rec = rows.find(r => r.kind === kind && r.id === id);
+      if (!rec) return;
+      if (kind === 'donation') global.receiptForDonation(rec.row, rec.place);
+      else if (kind === 'fund_expense') global.receiptForFundExpense(rec.row, rec.place.split(' · ')[0], rec.place.split(' · ')[1]);
+      else if (kind === 'itikaf_expense') global.receiptForItikafExpense(rec.row, rec.place);
+      else global.receiptForPayment(rec.row, rec.party);
+    };
   });
 };
 })(window);
@@ -4758,6 +5031,7 @@ const ROUTES = [
   { path: 'funds/:id', view: 'fundDetail', title: 'تفاصيل الصندوق', section: 'funds', icon: 'funds', hidden: true },
   { path: 'counts', view: 'cashCount', title: 'جرد الخزنة', section: 'funds', icon: 'wallet' },
   { path: 'counts/:id', view: 'cashCountDetail', title: 'محضر جرد', section: 'funds', icon: 'wallet', hidden: true },
+  { path: 'find', view: 'find', title: 'البحث برقم العملية', section: null, icon: 'search' },
   { path: 'itikaf', view: 'itikaf', title: 'الاعتكاف', section: 'itikaf', icon: 'itikaf' },
   { path: 'itikaf/m/:id', view: 'mutakifDetail', title: 'كشف معتكف', section: 'itikaf', icon: 'itikaf', hidden: true },
   { path: 'reports', view: 'reports', title: 'التقارير', section: 'reports', icon: 'reports' },
@@ -5058,6 +5332,7 @@ const App = {
           '<button class="tb-btn menu-btn" data-menu>' + icon('menu', 'ic-sm') + '</button>' +
           '<div><h2 id="page-title">' + esc(mosque) + '</h2><div class="crumb" id="page-crumb">لوحة التحكم · ' + U.fmtDate(U.today()) + '</div></div>' +
           '<div class="spacer"></div>' +
+          '<div class="tb-search"><input id="tb-q" placeholder="ابحث برقم السند…" aria-label="البحث برقم العملية"><button id="tb-go" title="بحث">' + icon('search', 'ic-sm') + '</button></div>' +
           '<div class="small muted nowrap" style="display:flex;align-items:center;gap:7px">' + icon('user', 'ic-sm') + esc(u.name) + '</div>' +
         '</header>' +
         '<main class="content" id="view"></main>' +
@@ -5069,6 +5344,10 @@ const App = {
     const acctBtn = app.querySelector('[data-account]');
     if (acctBtn) acctBtn.onclick = () => { document.body.classList.remove('sb-open'); location.hash = '#/account'; };
     app.querySelector('[data-menu]').onclick = () => document.body.classList.toggle('sb-open');
+    const tbq = app.querySelector('#tb-q');
+    const tbgo = () => { const v = tbq.value.trim(); if (v) location.hash = '#/find?q=' + encodeURIComponent(v); };
+    app.querySelector('#tb-go').onclick = tbgo;
+    tbq.onkeydown = (e) => { if (e.key === 'Enter') tbgo(); };
     app.querySelectorAll('[data-nav]').forEach(a => a.onclick = () => document.body.classList.remove('sb-open'));
     document.addEventListener('click', (e) => { if (e.target.closest('.sb-link')) document.body.classList.remove('sb-open'); });
     global.addEventListener('hashchange', () => this.routeTo());
