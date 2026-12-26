@@ -528,6 +528,19 @@ html.dark input.readonly{background:#17252e}
 .tb-mode[data-mode="dark"]{background:var(--brand);color:#fff;border-color:var(--brand)}
 .tb-mode[data-mode="dark"] .tb-mode-sun{display:none}
 .tb-mode[data-mode="dark"] .tb-mode-moon{display:block}
+/* ---------- معاينة الوضع الغامق البديل (dark2) ---------- */
+html.dark2 .btn.primary{color:#1b1109;font-weight:800}
+html.dark2 .btn.primary:hover{color:#1b1109}
+html.dark2 .sb-link.active{background:rgba(255,255,255,.07);color:var(--brand);border-inline-start-color:var(--brand)}
+html.dark2 .sb-link:hover{background:rgba(255,255,255,.04)}
+html.dark2 .acct-h{background:#221e19;color:var(--ink)}
+html.dark2 .acct-h.funds,html.dark2 .acct-h.itikaf{background:#221e19}
+html.dark2 .acct-h .ic{color:var(--brand)}
+html.dark2 .stat .val,html.dark2 .kv .v{color:var(--gold)}
+html.dark2 .card-h,html.dark2 .tbl-wrap,html.dark2 .card{border-color:var(--line)}
+html.dark2 .tb-mode[data-mode="dark"]{background:var(--brand);color:#1b1109;border-color:var(--brand)}
+html.dark2 .tb-search{background:#1c1916;border-color:var(--line)}
+html.dark2 .tb-search button{background:rgba(255,255,255,.06);color:var(--brand)}
 
 </style>
 </head>
@@ -535,7 +548,7 @@ html.dark input.readonly{background:#17252e}
 <div id="app"></div>
 <noscript><div style="padding:40px;text-align:center;font-family:Cairo,sans-serif">هذا النظام يحتاج تشغيل JavaScript في المتصفح.</div></noscript>
 <script>
-window.APP_CONFIG = {"supabase": {"url": "https://rcqispnfpcvojjmpyfgh.supabase.co", "anonKey": "sb_publishable_XwkJvaICChkqYgc_zOBN4Q_I1lhWnDV"}, "illus": false};
+window.APP_CONFIG = {"supabase": {"url": "https://rcqispnfpcvojjmpyfgh.supabase.co", "anonKey": "sb_publishable_XwkJvaICChkqYgc_zOBN4Q_I1lhWnDV"}, "illus": false, "dark2": false};
 /* ---- core.js ---- */
 /* =========================================================================
    نظام إدارة حسابات المسجد — الطبقة الأساسية
@@ -1022,6 +1035,26 @@ const Theme = {
       .map(x => x.toString(16).padStart(2, '0')).join('');
   },
   darken(hex, pct) { return Theme.mix(hex, 'black', pct); },
+  /* تعديل التشبّع والإضاءة مع الحفاظ على نفس الدرجة اللونية */
+  hsl(hex, sPct, lPct) {
+    const c = Theme.hexToRgb(hex); if (!c) return hex;
+    const r = c.r / 255, g = c.g / 255, b = c.b / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+    let h = 0; const l = (max + min) / 2; const d = max - min;
+    const s0 = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (d !== 0) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    const S = Math.max(0, Math.min(1, sPct / 100)), L = Math.max(0, Math.min(1, lPct / 100));
+    const C = (1 - Math.abs(2 * L - 1)) * S, X = C * (1 - Math.abs(((h / 60) % 2) - 1)), m = L - C / 2;
+    let rgb;
+    if (h < 60) rgb = [C, X, 0]; else if (h < 120) rgb = [X, C, 0]; else if (h < 180) rgb = [0, C, X];
+    else if (h < 240) rgb = [0, X, C]; else if (h < 300) rgb = [X, 0, C]; else rgb = [C, 0, X];
+    return '#' + rgb.map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+  },
   lighten(hex, pct) { return Theme.mix(hex, 'white', pct); },
   /* وضع المظهر (فاتح/غامق) لكل مستخدم على جهازه: أي حد يقدر يغيّره من الشريط العلوي
      من غير صلاحية إعدادات، والألوان والشعار فضلهم من إعدادات المسجد */
@@ -1055,6 +1088,31 @@ const Theme = {
     root.style.setProperty('--sb1', Theme.darken(t.primary, 62));
     root.style.setProperty('--sb2', Theme.darken(t.primary, 42));
     root.classList.toggle('dark', t.mode === 'dark');
+    // وضع غامق بديل (معاينة): أسطح محايدة دافئة، والبرتقالي لمسة فقط
+    const d2 = true; // الوضع الغامق المعتمد: أسطح محايدة دافئة + البرتقالي لمسة
+    root.classList.toggle('dark2', dark && d2);
+    if (dark && d2) {
+      const P = t.primary, G = t.secondary;
+      const acc = Theme.hsl(P, 92, 60), accD = Theme.hsl(P, 92, 50);
+      root.style.setProperty('--bg', '#14120f');
+      root.style.setProperty('--card', '#1c1916');
+      root.style.setProperty('--line', '#2c2823');
+      root.style.setProperty('--line-2', '#221f1b');
+      root.style.setProperty('--ink', '#f1ece5');
+      root.style.setProperty('--ink-2', '#d6cec4');
+      root.style.setProperty('--muted', '#a99f94');
+      root.style.setProperty('--muted-2', '#8b8177');
+      root.style.setProperty('--sb1', '#181510');
+      root.style.setProperty('--sb2', '#1f1b16');
+      root.style.setProperty('--brand', acc);
+      root.style.setProperty('--brand-d', accD);
+      root.style.setProperty('--brand-l', Theme.hsl(P, 38, 15));
+      root.style.setProperty('--gold', G);
+      root.style.setProperty('--gold-l', Theme.hsl(G, 45, 16));
+    } else if (dark) {
+      root.style.setProperty('--bg', '');
+      root.style.setProperty('--card', '');
+    }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', t.primary);
   },
