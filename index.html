@@ -1086,12 +1086,13 @@ function cleanDonationItems(items) {
   if (!Array.isArray(items) || !items.length) return [];
   return items.map((it, i) => {
     const name = String(it.item_name || '').trim();
-    const count = Number(it.people_count || 1);
-    const amount = U.toMinor(it.amount);
+    const count = Math.round(Number(it.people_count || 1));
+    // المبلغ المدخل هو سعر الفرد، والمخزَّن في البند هو إجمالي السطر = العدد × السعر
+    const price = U.toMinor(it.price !== undefined && it.price !== '' ? it.price : it.amount);
     if (!name) throw new Error('الصنف في السطر ' + (i + 1) + ': اكتب نوع الصنف');
     if (!isFinite(count) || count < 1) throw new Error('الصنف ' + name + ': عدد الأفراد لازم ١ أو أكثر');
-    if (!isFinite(amount) || amount <= 0) throw new Error('الصنف ' + name + ': المبلغ لازم يكون أكبر من صفر');
-    return { id: U.uid('dni'), item_type_id: it.item_type_id || null, item_name: name, people_count: Math.round(count), amount: amount };
+    if (!isFinite(price) || price <= 0) throw new Error('الصنف ' + name + ': سعر الفرد لازم يكون أكبر من صفر');
+    return { id: U.uid('dni'), item_type_id: it.item_type_id || null, item_name: name, people_count: count, amount: price * count };
   });
 }
 
@@ -2771,9 +2772,9 @@ async function donationForm(rec, data, onDone) {
       '</div>' +
       '<div id="fitr-body" hidden>' +
         '<div class="tbl-wrap"><table class="tbl fitr-tbl"><thead><tr>' +
-          '<th style="width:110px">عدد الأفراد</th><th>نوع الصنف</th><th style="width:150px">المبلغ (ج.م)</th><th style="width:46px"></th>' +
+          '<th style="width:100px">عدد الأفراد</th><th>نوع الصنف</th><th style="width:130px">سعر الفرد (ج.م)</th><th style="width:130px">إجمالي السطر</th><th style="width:46px"></th>' +
         '</tr></thead><tbody id="fitr-rows"></tbody>' +
-        '<tfoot><tr><td colspan="2">إجمالي الأصناف</td><td class="num" id="fitr-total">0.00</td><td></td></tr></tfoot></table></div>' +
+        '<tfoot><tr><td colspan="3">إجمالي الأصناف</td><td class="num" id="fitr-total">0.00</td><td></td></tr></tfoot></table></div>' +
         '<div class="row" style="margin-top:10px;gap:8px">' +
           '<button type="button" class="btn sm" id="fitr-add">' + icon('plus', 'ic-sm') + ' سطر جديد</button>' +
           '<button type="button" class="btn sm" id="fitr-newtype">' + icon('filter', 'ic-sm') + ' صنف جديد في القائمة</button>' +
@@ -2797,8 +2798,12 @@ async function donationForm(rec, data, onDone) {
     const rows = [...rowsHost.querySelectorAll('tr')];
     let total = 0;
     rows.forEach(tr => {
-      const v = U.toMinor(tr.querySelector('[data-amt]').value);
-      if (isFinite(v) && v > 0) total += v;
+      const cnt = Math.round(Number(tr.querySelector('[data-cnt]').value || 0));
+      const price = U.toMinor(tr.querySelector('[data-amt]').value);
+      const line = (isFinite(cnt) && cnt > 0 && isFinite(price) && price > 0) ? cnt * price : 0;
+      const cell = tr.querySelector('[data-line]');
+      if (cell) cell.textContent = line ? U.fmtMoney(line, false) : '—';
+      total += line;
     });
     totalEl.textContent = U.fmtMoney(total, false);
     if (fitrChk.checked) {
@@ -2814,9 +2819,11 @@ async function donationForm(rec, data, onDone) {
 
   const addRow = (it) => {
     const tr = document.createElement('tr');
+    const priceVal = it ? (U.toMajor(it.amount) / Math.max(1, Number(it.people_count || 1))).toFixed(2) : '';
     tr.innerHTML = '<td><input class="input num" data-cnt inputmode="numeric" value="' + esc(it ? it.people_count : 1) + '"></td>' +
       '<td><select class="input" data-type>' + typeOptions(it ? it.item_type_id : '') + '</select></td>' +
-      '<td><input class="input num" data-amt inputmode="decimal" value="' + (it ? U.toMajor(it.amount).toFixed(2) : '') + '" placeholder="0.00"></td>' +
+      '<td><input class="input num" data-amt inputmode="decimal" value="' + priceVal + '" placeholder="0.00"></td>' +
+      '<td class="num" data-line>—</td>' +
       '<td><button type="button" class="btn icon sm danger" data-delrow title="حذف السطر">' + icon('trash', 'ic-sm') + '</button></td>';
     rowsHost.appendChild(tr);
     tr.querySelector('[data-amt]').oninput = recalc;
@@ -2869,9 +2876,9 @@ async function donationForm(rec, data, onDone) {
         item_type_id: sel.value || null,
         item_name: opt ? opt.dataset.name : '',
         people_count: Number(tr.querySelector('[data-cnt]').value || 1),
-        amount: tr.querySelector('[data-amt]').value
+        price: tr.querySelector('[data-amt]').value
       };
-    }).filter(it => it.item_name && String(it.amount).trim() !== '');
+    }).filter(it => it.item_name && String(it.price).trim() !== '' && Number(it.people_count) >= 1);
   };
 
   const footer = document.createElement('div');
