@@ -739,7 +739,14 @@ class SupabaseAdapter {
   }
   async remove(table, id) { await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }); return true; }
   async replaceAll() { throw new Error('غير مدعوم على Supabase'); }
-  async exportAll() { const out = {}; for (const t of TABLES) out[t] = await this.all(t); return out; }
+  async exportAll() {
+    const out = {};
+    for (const t of TABLES) {
+      if (t === 'counters') continue; // جدول داخلي غير مقروء للمستخدم
+      try { out[t] = await this.all(t); } catch (e) { out[t] = []; }
+    }
+    return out;
+  }
 }
 
 /* مصادقة Supabase (بريد وكلمة مرور) — تُستخدم عند ربط المشروع */
