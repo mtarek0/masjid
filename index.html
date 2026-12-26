@@ -87,9 +87,11 @@ h1,h2,h3,h4{margin:0;font-weight:700;letter-spacing:-.2px}
 
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
 .topbar{height:64px;background:rgba(255,255,255,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 22px;position:sticky;top:0;z-index:30}
-.topbar h2{font-size:17px}
-.topbar .crumb{color:var(--muted);font-size:12.5px}
-.topbar .spacer{flex:1}
+.topbar .tb-title{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;justify-content:center}
+.topbar h2{font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.35}
+.topbar .crumb{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.4}
+.topbar .spacer{flex:1 1 0}
+.topbar .who{display:flex;align-items:center;gap:7px}
 .tb-btn{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid var(--line);color:var(--ink-2);padding:8px 13px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600}
 .tb-btn:hover{background:var(--line-2)}
 .tb-btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
@@ -154,7 +156,7 @@ textarea.input{resize:vertical;min-height:74px}
 /* ---------- stats ---------- */
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 16px 14px;box-shadow:var(--sh);position:relative;overflow:hidden}
-.stat::after{content:'';position:absolute;inset-inline-start:0;top:0;bottom:0;width:4px;background:var(--brand)}
+.stat::after{content:'';position:absolute;inset-inline-start:0;top:9px;bottom:9px;width:4px;background:var(--brand);border-start-start-radius:4px;border-end-start-radius:4px}
 .stat.itikaf::after{background:var(--gold)}
 .stat.gold::after{background:var(--gold)}
 .stat.danger::after{background:var(--danger)}
@@ -241,8 +243,17 @@ table.tbl td.num,table.tbl th.num{text-align:left;font-variant-numeric:tabular-n
 .legend span{display:flex;align-items:center;gap:6px}
 .legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
 
+/* ---------- حقول التاريخ: وش ظاهر بنص مفهوم + منتقي المتصفح تحته ---------- */
+.dfield{position:relative;min-width:0}
+.dfield .df-native{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;border:0;padding:0;margin:0}
+.dfield .df-face{cursor:pointer;padding-inline-end:38px}
+.dfield::after{content:'';position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;background-color:var(--muted);pointer-events:none;
+  -webkit-mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><rect x='3' y='5' width='18' height='16' rx='2'/><path d='M8 3v4M16 3v4M3 10h18'/></svg>") center/contain no-repeat;
+  mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><rect x='3' y='5' width='18' height='16' rx='2'/><path d='M8 3v4M16 3v4M3 10h18'/></svg>") center/contain no-repeat}
+
 /* ---------- tabs ---------- */
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;padding-bottom:0}
+.tabs::-webkit-scrollbar{display:none;width:0;height:0}
 .tab{padding:10px 16px;border:0;background:none;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
 .tab.on{color:var(--brand);border-bottom-color:var(--brand)}
 .tab.on.itikaf{color:var(--itikaf);border-bottom-color:var(--itikaf)}
@@ -339,8 +350,20 @@ table.tbl td.num,table.tbl th.num{text-align:left;font-variant-numeric:tabular-n
   table.tbl{min-width:560px;font-size:12.5px}
   .stat .ico{display:none}
   .filters{grid-template-columns:1fr}
-  .topbar h2{font-size:14.5px}
-  .topbar .crumb{font-size:11px}
+  /* هيدر التليفون: سطر للأسماء وسطر للبحث، كل حاجة واضحة ومتلمسش التانية */
+  .topbar{height:auto;min-height:0;flex-wrap:wrap;gap:8px;padding:9px 12px;align-items:center}
+  .topbar .spacer{display:none}
+  .topbar .who{display:none}
+  .topbar .tb-title{order:1;flex:1 1 120px;min-width:0}
+  .topbar h2{font-size:15px;line-height:1.3}
+  .topbar .crumb{font-size:11.5px;line-height:1.35}
+  .menu-btn{order:0;flex:0 0 auto}
+  .tb-mode{order:2;flex:0 0 auto;width:38px;height:38px}
+  .tb-search{order:3;flex:1 1 100%;width:100%;min-width:0;margin:0;border-radius:11px}
+  .tb-search input{width:100%;flex:1 1 auto;min-width:0;padding:11px 13px;font-size:14px}
+  .tb-search button{padding:0 14px;font-size:13px;min-height:44px;gap:6px;flex:0 0 auto;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;min-width:72px}
+  .tb-search button::after{content:'بحث';font-weight:700;font-size:13px}
+  .tb-search input::placeholder{font-size:13.5px;color:var(--muted)}
   .modal-b{padding:15px}
   .overlay{padding:14px 8px}
   .cmp-table{font-size:11px;table-layout:fixed}
@@ -951,7 +974,7 @@ global.DB = DB;
 /* ------------------------------ الصلاحيات ------------------------------ */
 const SECTIONS = [
   { key: 'donations', label: 'التبرعات' },
-  { key: 'funds', label: 'السندات والصناديق' },
+  { key: 'funds', label: 'الصناديق' },
   { key: 'itikaf', label: 'الاعتكاف' },
   { key: 'reports', label: 'التقارير' },
   { key: 'users', label: 'المستخدمون' },
@@ -1221,7 +1244,7 @@ global.ACCOUNT_ITIKAF = ACCOUNT_ITIKAF;
 function assertAccount(entity, expected) {
   const got = entity && entity.account_type;
   if (got !== expected) {
-    throw new Error('عملية مرفوضة: هذه العملية تخص حساب «' + (expected === ACCOUNT_FUNDS ? 'السندات والصناديق' : 'الاعتكاف') + '» ولا يمكن تسجيلها في الحساب الآخر.');
+    throw new Error('عملية مرفوضة: هذه العملية تخص حساب «' + (expected === ACCOUNT_FUNDS ? 'الصناديق' : 'الاعتكاف') + '» ولا يمكن تسجيلها في الحساب الآخر.');
   }
 }
 
@@ -1473,7 +1496,7 @@ const Svc = {
     return saved;
   },
 
-  /* ---------- التبرعات (حساب السندات فقط) ---------- */
+  /* ---------- التبرعات (حساب الصناديق فقط) ---------- */
   async createDonation(input) {
     const date = input.date || U.today();
     const donor = String(input.donor || '').trim();
@@ -1484,7 +1507,7 @@ const Svc = {
     const fund = await DB.get('funds', input.fund_id);
     if (!fund) throw new Error('الصندوق غير موجود');
     if (fund.archived) throw new Error('هذا الصندوق مؤرشف ولا يمكن التسجيل عليه');
-    if (fund.account_type && fund.account_type !== ACCOUNT_FUNDS) throw new Error('هذا الصندوق لا يتبع حساب السندات والصناديق');
+    if (fund.account_type && fund.account_type !== ACCOUNT_FUNDS) throw new Error('هذا الصندوق لا يتبع حساب الصناديق');
     const row = {
       id: U.uid('don'), code: await nextCode('donation'), date,
       donor, amount, fund_id: fund.id, notes: String(input.notes || ''),
@@ -1614,7 +1637,7 @@ const Svc = {
     return saved;
   },
 
-  /* ---------- مصروفات الصناديق (حساب السندات فقط) ---------- */
+  /* ---------- مصروفات الصناديق (حساب الصناديق فقط) ---------- */
   async createFundExpense(input) {
     const date = input.date || U.today();
     const desc = String(input.description || '').trim();
@@ -2126,6 +2149,46 @@ function toast(msg, type, ms) {
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; setTimeout(() => el.remove(), 220); }, ms || 3200);
 }
 
+
+/* ------------------------- حقول التاريخ ------------------------- */
+/* بنشيل نص المتصفح «يوم/شهر/سنة» ونعرض بداله «اختر التاريخ»، وبعد الاختيار يوم/شهر/سنة */
+const DateField = {
+  fmt(v) {
+    const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
+  },
+  upgrade(root) {
+    const host = root || document;
+    if (!host.querySelectorAll) return;
+    host.querySelectorAll('input[type="date"]:not([data-df])').forEach((nat) => {
+      nat.setAttribute('data-df', '1');
+      const wrap = document.createElement('div');
+      wrap.className = 'dfield';
+      nat.parentNode.insertBefore(wrap, nat);
+      const face = document.createElement('input');
+      face.type = 'text';
+      face.className = 'input df-face';
+      face.readOnly = true;
+      face.placeholder = 'اختر التاريخ';
+      face.setAttribute('aria-label', 'اختر التاريخ');
+      wrap.appendChild(face);
+      wrap.appendChild(nat);
+      nat.classList.add('df-native');
+      const sync = () => { face.value = DateField.fmt(nat.value); };
+      sync();
+      nat.addEventListener('change', sync);
+      nat.addEventListener('input', sync);
+      const open = () => {
+        try { if (nat.showPicker) nat.showPicker(); else nat.focus(); }
+        catch (e) { try { nat.focus(); } catch (_) { } }
+      };
+      face.addEventListener('click', open);
+      face.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
+  }
+};
+global.DateField = DateField;
+
 /* ------------------------------ نوافذ ------------------------------ */
 let openModals = 0;
 function modal(opts) {
@@ -2146,6 +2209,7 @@ function modal(opts) {
     else foot.appendChild(opts.footer);
   }
   document.body.appendChild(ov);
+  if (global.DateField) global.DateField.upgrade(ov);
   openModals++;
   const close = () => {
     if (!ov.parentNode) return;
@@ -2380,7 +2444,7 @@ const chest = `<svg viewBox="0 0 64 64" class="illus-svg" aria-hidden="true">
   <path d="M32 46v5" ${S} stroke="var(--gold)"/>
 </svg>`;
 
-/* صناديق تبرعات — السندات والصناديق */
+/* صناديق تبرعات — الصناديق */
 const boxes = `<svg viewBox="0 0 64 64" class="illus-svg" aria-hidden="true">
   <rect x="7" y="30" width="23" height="24" rx="4" ${S} fill="var(--brand-l)"/>
   <path d="M7 38h23" ${S}/>
@@ -2791,7 +2855,7 @@ V.dashboard = async function (ctx) {
   const fundMap = new Map(data.funds.map(f => [f.id, f.name]));
 
   const html = '' +
-    pageHead('لوحة التحكم', 'نظرة عامة على الحسابين الماليين — ' + U.fmtDate(U.today()), '') +
+    pageHead('لوحة التحكم', 'نظرة عامة على الحسابين الماليين، كل حساب على حدة', '') +
     '<div class="split" style="margin-bottom:18px">' +
       '<div class="acct">' +
         '<div class="acct-h funds">' + icon('funds') + '<h3>الصناديق</h3><span class="tag">حساب مستقل</span>' +
@@ -2823,7 +2887,7 @@ V.dashboard = async function (ctx) {
         low.map(b => '<a class="low-chip" href="#/funds/' + b.fund.id + '">' + esc(b.fund.name) + ' — الرصيد ' + U.fmtMoney(b.balance, false) + ' · الحد ' + U.fmtMoney(b.minBalance, false) + ' · ناقص ' + U.fmtMoney(b.shortfall, false) + '</a>').join('') +
         '</div></div></div>';
     })() +
-    '<div class="alert info" style="margin-bottom:18px">' + icon('alert') + '<div><b>الحسابان منفصلان تمامًا:</b> لا تُدمج إيرادات أو مصروفات أو أرصدة حساب السندات والصناديق مع حساب الاعتكاف في أي تقرير أو إجمالي. الملخص أعلاه للمتابعة فقط.</div></div>' +
+    '<div class="alert info" style="margin-bottom:18px">' + icon('alert') + '<div><b>الحسابان منفصلان تمامًا:</b> لا تُدمج إيرادات أو مصروفات أو أرصدة حساب الصناديق مع حساب الاعتكاف في أي تقرير أو إجمالي. الملخص أعلاه للمتابعة فقط.</div></div>' +
 
     '<div class="grid" style="grid-template-columns:1.5fr 1fr;margin-bottom:18px">' +
       '<div class="card"><div class="card-h"><h3>حركة التبرعات الشهرية</h3><span class="hint">آخر ٦ أشهر</span></div><div class="card-b">' + UI.barChart(months, { height: 230 }) + '</div></div>' +
@@ -2913,7 +2977,7 @@ V.donations = async function (ctx) {
     { key: 'status', label: 'الحالة', cls: 'nowrap', render: r => r.status === 'void' ? '<span class="badge void">ملغاة</span><div class="small muted">' + esc(r.void_reason || '') + '</div>' : '<span class="badge ok">مسجلة</span>' }
   ];
 
-  const html = pageHead('التبرعات', 'تسجيل ومتابعة تبرعات المسجد — حساب السندات والصناديق', actions) +
+  const html = pageHead('التبرعات', 'تسجيل ومتابعة تبرعات المسجد — حساب الصناديق', actions) +
     printHead('سجل التبرعات' + (donState.fund ? ' — ' + ((fundMap.get(donState.fund) || {}).name || '') : ''), periodLabel(donState)) +
     '<div class="stats" style="margin-bottom:16px">' +
       statCard({ label: 'تبرعات اليوم', value: U.fmtMoney(sumToday), icon: 'calendar' }) +
@@ -3034,7 +3098,7 @@ async function donationForm(rec, data, onDone) {
         '</div>' +
       '</div>' +
     '</div></div>' +
-    '<div class="alert info" style="margin-top:14px">' + icon('alert') + '<div>هذه العملية تُسجَّل على <b>حساب السندات والصناديق</b> فقط. اشتراكات المعتكفين لها حسابها المستقل في قسم الاعتكاف.</div></div>' +
+    '<div class="alert info" style="margin-top:14px">' + icon('alert') + '<div>هذه العملية تُسجَّل على <b>حساب الصناديق</b> فقط. اشتراكات المعتكفين لها حسابها المستقل في قسم الاعتكاف.</div></div>' +
     (rec ? '<div class="small muted" style="margin-top:10px">رقم العملية: ' + esc(rec.code) + '</div>' : '');
 
   const fitrWrap = body.querySelector('#fitr-wrap');
@@ -3233,7 +3297,7 @@ V.funds = async function (ctx) {
 
   if (!list.length) cards = '<div class="card"><div class="card-b">' + UI.emptyState(showArchived ? 'لا توجد صناديق مؤرشفة' : 'لا توجد صناديق', 'أضف صندوقًا جديدًا للبدء', 'funds') + '</div></div>';
 
-  const html = pageHead('إدارة السندات والصناديق', 'الصناديق الخيرية وأرصدتها — حساب السندات والصناديق',
+  const html = pageHead('إدارة الصناديق', 'الصناديق الخيرية وأرصدتها — حساب الصناديق',
     '<div class="pill-tabs" style="margin-inline-end:6px"><a href="#/funds" style="text-decoration:none"><button class="' + (showArchived ? '' : 'on') + '">النشطة</button></a><a href="#/funds?archived=1" style="text-decoration:none"><button class="' + (showArchived ? 'on' : '') + '">المؤرشفة</button></a></div>' + actions, 'boxes') +
     printHead('أرصدة الصناديق', 'كل الفترات') +
     '<div class="stats" style="margin-bottom:18px">' +
@@ -3567,7 +3631,7 @@ V.fundDetail = async function (ctx) {
   ];
 
   const html = '<div class="row no-print" style="margin-bottom:10px"><a href="#/funds" class="btn sm">' + icon('arrow', 'ic-sm') + ' كل الصناديق</a></div>' +
-    pageHead(fund.name, esc(fund.description || 'صندوق خيري') + ' — حساب السندات والصناديق',
+    pageHead(fund.name, esc(fund.description || 'صندوق خيري') + ' — حساب الصناديق',
       (canAdd ? '<button class="btn primary" data-add-don>' + icon('plus', 'ic-sm') + ' تبرع</button><button class="btn gold" data-add-exp>' + icon('plus', 'ic-sm') + ' مصروف</button>' : '') +
       (canExport ? '<button class="btn" data-excel>' + icon('download', 'ic-sm') + ' Excel</button>' : '') +
       '<button class="btn" data-print>' + icon('print', 'ic-sm') + ' طباعة التقرير</button>') +
@@ -3712,7 +3776,7 @@ V.itikaf = async function (ctx) {
     canApprove = Session.can('itikaf', 'approve'), canExport = Session.can('itikaf', 'export');
   const catMap = new Map(data.itikafCats.map(c => [c.id, c.name]));
 
-  const head = pageHead('حساب الاعتكاف', 'حساب مالي مستقل تمامًا — لا يُدمج مع السندات والصناديق',
+  const head = pageHead('حساب الاعتكاف', 'حساب مالي مستقل تمامًا — لا يُدمج مع الصناديق',
     (canAdd && itkState.tab === 'expenses' ? '<button class="btn itikaf" data-add>' + icon('plus', 'ic-sm') + ' مصروف اعتكاف</button>' : '') +
     (canAdd && itkState.tab !== 'expenses' ? '<button class="btn itikaf" data-payflow>' + icon('coins', 'ic-sm') + ' تسجيل مبلغ</button>' +
       '<button class="btn" data-addnew data-add>' + icon('plus', 'ic-sm') + ' معتكف جديد</button>' +
@@ -4999,7 +5063,7 @@ V.reports = async function (ctx) {
     '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>', 'reports');
 
   const tabs = '<div class="tabs no-print">' +
-    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf'], ['compare', 'مقارنة شهرية', 'calendar']]
+    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير الصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf'], ['compare', 'مقارنة شهرية', 'calendar']]
       .map(t => '<button class="tab ' + (R.tab === t[0] ? 'on' + (t[0] === 'itikaf' ? ' itikaf' : '') : '') + '" data-tab="' + t[0] + '">' + icon(t[2], 'ic-sm') + ' ' + t[1] + '</button>').join('') +
     '</div>';
 
@@ -5139,7 +5203,7 @@ function compareReport(data) {
   return '<div class="report-frame">' +
     reportHead('تقرير المقارنة الشهرية', 'حركة الحسابين شهر بشهر — ' + label + ' مقابل ' + prevLabel + (hasYa ? ' و' + yaLabel : ''), label + ' ↔ ' + prevLabel) +
     '<div class="cmp-grid">' +
-      card('تبرعات السندات والصناديق', curD, prevD, yaD) +
+      card('تبرعات الصناديق', curD, prevD, yaD) +
       card('مصروفات الصناديق', curE, prevE, yaE) +
       card('صافي الصناديق (تبرعات − مصروفات)', curD - curE, prevD - prevE, yaD - yaE) +
       card('اشتراكات المعتكفين', curP, prevP, yaP) +
@@ -5181,10 +5245,10 @@ function generalReport(data, period) {
   return '<div class="report-frame">' +
     reportHead('التقرير المالي العام', 'الحسابان جنبًا إلى جنب — بدون دمج الأرصدة', period) +
     '<div class="stats" style="grid-template-columns:1fr 1fr;margin-bottom:18px">' +
-      statCard({ label: 'حساب السندات والصناديق — الرصيد', value: U.fmtMoney(f.balance), sub: 'تبرعات ' + U.fmtMoney(f.totalDonations, false) + ' · مصروفات ' + U.fmtMoney(f.totalExpenses, false), icon: 'funds' }) +
+      statCard({ label: 'حساب الصناديق — الرصيد', value: U.fmtMoney(f.balance), sub: 'تبرعات ' + U.fmtMoney(f.totalDonations, false) + ' · مصروفات ' + U.fmtMoney(f.totalExpenses, false), icon: 'funds' }) +
       statCard({ label: 'حساب الاعتكاف — الصافي', value: U.fmtMoney(i.net), sub: 'اشتراكات ' + U.fmtMoney(i.totalPayments, false) + ' · مصروفات ' + U.fmtMoney(i.totalExpenses, false), icon: 'itikaf', tone: 'itikaf' }) +
     '</div>' +
-    '<table class="cmp-table"><thead><tr><th>البيان</th><th class="funds">حساب السندات والصناديق</th><th class="itikaf">حساب الاعتكاف</th></tr></thead><tbody>' +
+    '<table class="cmp-table"><thead><tr><th>البيان</th><th class="funds">حساب الصناديق</th><th class="itikaf">حساب الاعتكاف</th></tr></thead><tbody>' +
       '<tr><td><b>الإيرادات</b></td><td class="num">' + U.fmtMoney(f.totalDonations) + '<div class="small muted">' + U.fmtInt(f.donationCount) + ' تبرع</div></td><td class="num">' + U.fmtMoney(i.totalPayments) + '<div class="small muted">' + U.fmtInt(i.paymentCount) + ' دفعة اشتراك</div></td></tr>' +
       '<tr><td><b>المصروفات</b></td><td class="num">' + U.fmtMoney(f.totalExpenses) + '<div class="small muted">' + U.fmtInt(f.expenseCount) + ' عملية صرف</div></td><td class="num">' + U.fmtMoney(i.totalExpenses) + '<div class="small muted">' + U.fmtInt(i.expenseCount) + ' عملية صرف</div></td></tr>' +
       '<tr><td><b>الرصيد</b></td><td class="num"><b style="color:var(--brand-d)">' + U.fmtMoney(f.balance) + '</b></td><td class="num"><b style="color:var(--itikaf-d)">' + U.fmtMoney(i.net) + '</b></td></tr>' +
@@ -5192,7 +5256,7 @@ function generalReport(data, period) {
     '</tbody></table>' +
     '<div class="note-sep">' + icon('alert', 'ic-sm') + ' لا يوجد «رصيد موحد»: كل حساب مستقل محاسبيًا وبرمجيًا، ولا يُنقل أي مبلغ بينهما تلقائيًا. الأرقام محسوبة من العمليات المسجلة فعليًا، والعمليات الملغاة مستبعدة.</div>' +
     '<div class="rp-sec"><h4>الأرصدة التراكمية منذ بدء التشغيل (للمراجعة)</h4>' +
-      '<table class="cmp-table"><thead><tr><th>البيان</th><th class="funds">السندات والصناديق</th><th class="itikaf">الاعتكاف</th></tr></thead><tbody>' +
+      '<table class="cmp-table"><thead><tr><th>البيان</th><th class="funds">الصناديق</th><th class="itikaf">الاعتكاف</th></tr></thead><tbody>' +
       '<tr><td>إجمالي الإيرادات</td><td class="num">' + U.fmtMoney(allF.totalDonations) + '</td><td class="num">' + U.fmtMoney(allI.totalPayments) + '</td></tr>' +
       '<tr><td>إجمالي المصروفات</td><td class="num">' + U.fmtMoney(allF.totalExpenses) + '</td><td class="num">' + U.fmtMoney(allI.totalExpenses) + '</td></tr>' +
       '<tr><td><b>الرصيد الحالي</b></td><td class="num"><b>' + U.fmtMoney(allF.balance) + '</b></td><td class="num"><b>' + U.fmtMoney(allI.net) + '</b></td></tr>' +
@@ -5200,7 +5264,7 @@ function generalReport(data, period) {
     signBlock() + '</div>';
 }
 
-/* ------------------------------ تقرير السندات والصناديق ------------------------------ */
+/* ------------------------------ تقرير الصناديق ------------------------------ */
 function fundsReport(data, period, fundMap) {
   let donations = Q.posted(data.donations);
   let expenses = Q.posted(data.fundExpenses);
@@ -5217,7 +5281,7 @@ function fundsReport(data, period, fundMap) {
     .concat(expenses.map(e => ({ t: 'مصروف', code: e.code, date: e.date, party: e.description, fund: (fundMap.get(e.fund_id) || {}).name, cat: catMap.get(e.category_id) || e.category_name, amount: e.amount }))), o => o.date, 'desc');
 
   return '<div class="report-frame">' +
-    reportHead('تقرير السندات والصناديق', 'إجمالي التبرعات والمصروفات وأرصدة الصناديق' + (R.fund ? ' — صندوق: ' + (fundMap.get(R.fund) || {}).name : ''), period) +
+    reportHead('تقرير الصناديق', 'إجمالي التبرعات والمصروفات وأرصدة الصناديق' + (R.fund ? ' — صندوق: ' + (fundMap.get(R.fund) || {}).name : ''), period) +
     '<div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">' +
       statCard({ label: 'إجمالي التبرعات', value: U.fmtMoney(totalDon), sub: U.fmtInt(donations.length) + ' عملية تبرع', icon: 'coins' }) +
       statCard({ label: 'إجمالي المصروفات', value: U.fmtMoney(totalExp), sub: U.fmtInt(expenses.length) + ' عملية صرف', icon: 'down', tone: 'danger' }) +
@@ -5228,7 +5292,7 @@ function fundsReport(data, period, fundMap) {
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصندوق</th><th>الحالة</th><th class="num">عدد التبرعات</th><th class="num">إجمالي التبرعات</th><th class="num">إجمالي المصروفات</th><th class="num">الرصيد</th></tr></thead><tbody>' +
       shown.map(b => '<tr><td>' + esc(b.fund.name) + '</td><td>' + (b.fund.archived ? '<span class="badge">مؤرشف</span>' : b.fund.active ? '<span class="badge ok">نشط</span>' : '<span class="badge warn">موقوف</span>') + '</td>' +
         '<td class="num">' + U.fmtInt(b.donationCount) + '</td><td class="num">' + U.fmtMoney(b.totalDonations, false) + '</td><td class="num">' + U.fmtMoney(b.totalExpenses, false) + '</td><td class="num"><b>' + U.fmtMoney(b.balance, false) + '</b></td></tr>').join('') +
-      '</tbody><tfoot><tr><td colspan="3">إجمالي السندات (مجموع أرصدة الصناديق)</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.totalDonations), false) + '</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.totalExpenses), false) + '</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.balance), false) + '</td></tr></tfoot></table></div></div>' +
+      '</tbody><tfoot><tr><td colspan="3">إجمالي التبرعات (مجموع أرصدة الصناديق)</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.totalDonations), false) + '</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.totalExpenses), false) + '</td><td class="num">' + U.fmtMoney(U.sum(shown, b => b.balance), false) + '</td></tr></tfoot></table></div></div>' +
     '<div class="rp-sec"><h4>تفاصيل الحركات المالية (' + U.fmtInt(ops.length) + ')</h4>' +
       '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>النوع</th><th>رقم العملية</th><th>التاريخ</th><th>البيان / المتبرع</th><th>الصندوق</th><th>التصنيف</th><th class="num">المبلغ</th></tr></thead><tbody>' +
       (ops.length ? ops.map(o => '<tr><td>' + (o.t === 'تبرع' ? '<span class="badge brand">تبرع</span>' : '<span class="badge danger">مصروف</span>') + '</td><td class="mono small">' + esc(o.code) + '</td><td>' + U.fmtDate(o.date) + '</td><td>' + esc(o.party) + '</td><td>' + esc(o.fund || '—') + '</td><td>' + esc(o.cat || '—') + '</td><td class="num"><b>' + U.fmtMoney(o.amount, false) + '</b></td></tr>').join('')
@@ -5333,7 +5397,7 @@ function itikafReport(data, period) {
       (expenses.length ? U.sortBy(expenses, e => e.date, 'desc').map(e => '<tr><td class="mono small">' + esc(e.code) + '</td><td>' + U.fmtDate(e.date) + '</td><td>' + esc(e.description) + '</td><td>' + esc(catMap.get(e.category_id) || e.category_name || '—') + '</td><td class="num"><b>' + U.fmtMoney(e.amount, false) + '</b></td><td class="small">' + esc(e.created_by_name || '—') + '</td></tr>').join('')
         : '<tr><td colspan="6" class="center muted">لا توجد مصروفات في هذه الفترة</td></tr>') +
       '</tbody><tfoot><tr><td colspan="4">الإجمالي</td><td class="num">' + U.fmtMoney(totalExp, false) + '</td><td></td></tr></tfoot></table></div></div>' +
-    '<div class="note-sep">حساب الاعتكاف منفصل تمامًا عن حساب السندات والصناديق: الاشتراكات ليست تبرعات، والمصروفات لا تُخصم من أي صندوق.</div>' +
+    '<div class="note-sep">حساب الاعتكاف منفصل تمامًا عن حساب الصناديق: الاشتراكات ليست تبرعات، والمصروفات لا تُخصم من أي صندوق.</div>' +
     signBlock() + '</div>';
 }
 
@@ -5358,7 +5422,7 @@ function currentRows(data) {
   if (R.tab === 'funds') {
     const balances = Q.fundBalances(data);
     return {
-      title: 'تقرير السندات والصناديق',
+      title: 'تقرير الصناديق',
       cols: [{ label: 'الصندوق' }, { label: 'الحالة' }, { label: 'عدد التبرعات' }, { label: 'إجمالي التبرعات' }, { label: 'إجمالي المصروفات' }, { label: 'الرصيد' }],
       rows: balances.map(b => [b.fund.name, b.fund.archived ? 'مؤرشف' : b.fund.active ? 'نشط' : 'موقوف', b.donationCount, U.toMajor(b.totalDonations).toFixed(2), U.toMajor(b.totalExpenses).toFixed(2), U.toMajor(b.balance).toFixed(2)])
     };
@@ -5374,7 +5438,7 @@ function currentRows(data) {
   const f = Q.fundsSummary(data, R.from, R.to), i = Q.itikafSummary(data, R.from, R.to);
   return {
     title: 'التقرير المالي العام',
-    cols: [{ label: 'البيان' }, { label: 'حساب السندات والصناديق' }, { label: 'حساب الاعتكاف' }],
+    cols: [{ label: 'البيان' }, { label: 'حساب الصناديق' }, { label: 'حساب الاعتكاف' }],
     rows: [
       ['الإيرادات', U.toMajor(f.totalDonations).toFixed(2), U.toMajor(i.totalPayments).toFixed(2)],
       ['المصروفات', U.toMajor(f.totalExpenses).toFixed(2), U.toMajor(i.totalExpenses).toFixed(2)],
@@ -5952,7 +6016,7 @@ const esc = U.esc, icon = UI.icon;
 const ROUTES = [
   { path: 'dashboard', view: 'dashboard', title: 'لوحة التحكم', section: null, icon: 'dashboard' },
   { path: 'donations', view: 'donations', title: 'التبرعات', section: 'donations', icon: 'donation' },
-  { path: 'funds', view: 'funds', title: 'السندات والصناديق', section: 'funds', icon: 'funds' },
+  { path: 'funds', view: 'funds', title: 'الصناديق', section: 'funds', icon: 'funds' },
   { path: 'funds/:id', view: 'fundDetail', title: 'تفاصيل الصندوق', section: 'funds', icon: 'funds', hidden: true },
   { path: 'counts', view: 'cashCount', title: 'جرد الخزنة', section: 'funds', icon: 'wallet' },
   { path: 'counts/:id', view: 'cashCountDetail', title: 'محضر جرد', section: 'funds', icon: 'wallet', hidden: true },
@@ -6042,7 +6106,7 @@ const App = {
       '</div>' +
       '<div class="alert info" style="margin-top:14px">' + icon('check') + '<div>سيُنشئ النظام تلقائيًا الصناديق الافتراضية: الفقراء والمساكين، زواج الأيتام، شنط رمضان، زكاة الفطر، لحوم الأضاحي، زكاة مال — وكلها قابلة للتعديل والأرشفة.</div></div>' +
       '<button class="btn primary wide" style="margin-top:16px" data-go>إنشاء النظام والدخول</button>' +
-      '<div class="login-foot">حساب «السندات والصناديق» وحساب «الاعتكاف» يُنشآن منفصلين تمامًا في قاعدة البيانات.</div>' +
+      '<div class="login-foot">حساب «الصناديق» وحساب «الاعتكاف» يُنشآن منفصلين تمامًا في قاعدة البيانات.</div>' +
       '</div></div>';
     const go = app.querySelector('[data-go]');
     go.onclick = async () => {
@@ -6081,7 +6145,7 @@ const App = {
         '<button class="btn sm" data-recover>الدخول بكود استرجاع</button>' +
       '</div>' +
       (this.remote ? '<div class="alert info" style="margin-top:14px">' + icon('lock') + '<div>لو نسيت كلمة المرور: اطلب رابط إعادة تعيين على بريدك، أو استخدم كود الاسترجاع اللي عملته من صفحة «حسابي».</div></div>' : '') +
-      '<div class="login-foot">حسابان ماليان مستقلان: السندات والصناديق · الاعتكاف<br>الدخول مسموح للمستخدمين المصرح لهم فقط</div>' +
+      '<div class="login-foot">حسابان ماليان مستقلان: الصناديق · الاعتكاف<br>الدخول مسموح للمستخدمين المصرح لهم فقط</div>' +
       '</div></div>';
     const user = app.querySelector('#l-user'), pass = app.querySelector('#l-pass'), btn = app.querySelector('[data-login]');
     const submit = async () => {
@@ -6256,13 +6320,13 @@ const App = {
       '<div class="main">' +
         '<header class="topbar">' +
           '<button class="tb-btn menu-btn" data-menu>' + icon('menu', 'ic-sm') + '</button>' +
-          '<div><h2 id="page-title">' + esc(mosque) + '</h2><div class="crumb" id="page-crumb">لوحة التحكم · ' + U.fmtDate(U.today()) + '</div></div>' +
+          '<div class="tb-title"><h2 id="page-title">' + esc(mosque) + '</h2><div class="crumb" id="page-crumb">لوحة التحكم · ' + U.fmtDate(U.today()) + '</div></div>' +
           '<div class="spacer"></div>' +
           '<div class="tb-search"><input id="tb-q" placeholder="ابحث برقم السند…" aria-label="البحث برقم العملية"><button id="tb-go" title="بحث">' + icon('search', 'ic-sm') + '</button></div>' +
           '<button class="tb-mode" id="tb-mode" title="تبديل الوضع الفاتح/الغامق" aria-label="تبديل الوضع الفاتح/الغامق">' +
             '<span class="tb-mode-sun"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg></span>' +
             '<span class="tb-mode-moon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5z"/></svg></span></button>' +
-          '<div class="small muted nowrap" style="display:flex;align-items:center;gap:7px">' + icon('user', 'ic-sm') + esc(u.name) + '</div>' +
+          '<div class="small muted nowrap who">' + icon('user', 'ic-sm') + esc(u.name) + '</div>' +
         '</header>' +
         '<main class="content" id="view"></main>' +
       '</div></div>';
@@ -6328,7 +6392,7 @@ const App = {
     const seq = (this._routeSeq = (this._routeSeq || 0) + 1);
     const ctx = {
       root: root, params: params, query: query, route: matched,
-      set(html) { if (seq === App._routeSeq) root.innerHTML = html; },
+      set(html) { if (seq === App._routeSeq) { root.innerHTML = html; if (global.DateField) global.DateField.upgrade(root); } },
       isCurrent() { return seq === App._routeSeq; }
     };
     this.ctx = ctx;
