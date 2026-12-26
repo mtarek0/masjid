@@ -450,7 +450,7 @@ html.dark .acct-h.itikaf{background:linear-gradient(120deg,#312b96,#4a42c4)}
 html.dark .mut-hit{background:#221e19;border-color:var(--line)}
 
 /* شبكة أصناف زكاة الفطر */
-.fitr-box{margin-top:16px;border:1px solid var(--line-2);border-radius:12px;padding:12px 14px;background:#fbfcfd}
+.fitr-box{margin-top:16px;border:1px solid var(--line-2);border-radius:12px;padding:12px 14px;background:#faf7f2}
 .fitr-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
 .fitr-toggle{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;cursor:pointer}
 .fitr-toggle input{width:17px;height:17px;accent-color:var(--brand)}
@@ -459,7 +459,7 @@ html.dark .mut-hit{background:#221e19;border-color:var(--line)}
 .fitr-tbl .input{padding:6px 9px;font-size:13px}
 .fitr-tbl tfoot td{font-weight:800;background:#f2f6f7}
 input.readonly{background:#f2f6f7;color:var(--muted);cursor:not-allowed}
-html.dark .fitr-box{background:#14212a;border-color:var(--line)}
+html.dark .fitr-box{background:#191612;border-color:var(--line)}
 html.dark .fitr-tbl tfoot td{background:#221e19}
 html.dark input.readonly{background:#221e19}
 
@@ -1238,6 +1238,11 @@ function cleanDonationItems(items) {
   });
 }
 
+// أصناف زكاة الفطر مسموح بها على صندوق «زكاة الفطر» فقط
+function isFitrFundRow(f) {
+  return !!f && U.norm(String(f.name || '')).includes(U.norm('زكاة الفطر'));
+}
+
 const Svc = {
   async createUser(input) {
     const name = (input.name || '').trim();
@@ -1489,6 +1494,7 @@ const Svc = {
     };
     assertAccount(row, ACCOUNT_FUNDS);
     const items = cleanDonationItems(input.items);
+    if (items.length && !isFitrFundRow(fund)) throw new Error('أصناف زكاة الفطر تُسجَّل على صندوق «زكاة الفطر» فقط');
     if (items.length) {
       row.amount = U.sum(items, it => it.amount);
       row.notes = row.notes || 'زكاة فطر — ' + items.length + ' صنف';
@@ -1558,6 +1564,10 @@ const Svc = {
     assertAccount(before, ACCOUNT_FUNDS);
     if (input.items !== undefined) {
       const items = cleanDonationItems(input.items);
+      if (items.length) {
+        const targetFund = await DB.get('funds', input.fund_id !== undefined ? input.fund_id : before.fund_id);
+        if (!isFitrFundRow(targetFund)) throw new Error('أصناف زكاة الفطر تُسجَّل على صندوق «زكاة الفطر» فقط');
+      }
       const existing = (await DB.all('donation_items')).filter(x => x.donation_id === id);
       for (const e of existing) await DB.remove('donation_items', e.id);
       if (items.length) {
@@ -3007,7 +3017,7 @@ async function donationForm(rec, data, onDone) {
     UI.field('الصندوق المخصص', UI.selectHtml('f-fund', [{ value: '', label: '— اختر الصندوق —' }].concat(funds.map(f => ({ value: f.id, label: f.name + (f.active ? '' : ' (موقوف)') }))), rec ? rec.fund_id : ''), { req: true }) +
     UI.field('ملاحظات إضافية', '<textarea class="input" id="f-notes" rows="2">' + esc(rec ? rec.notes : '') + '</textarea>', { full: true }) +
     '</div>' +
-    '<div class="fitr-box" id="fitr-box">' +
+    '<div id="fitr-wrap" hidden><div class="fitr-box" id="fitr-box">' +
       '<div class="fitr-head">' +
         '<label class="fitr-toggle"><input type="checkbox" id="f-fitr"><span>تبرع بأصناف (زكاة الفطر)</span></label>' +
         '<span class="small muted">عدد الأفراد ونوع الصنف والمبلغ — الإجمالي بيتحسب لوحده</span>' +
@@ -3022,10 +3032,11 @@ async function donationForm(rec, data, onDone) {
           '<button type="button" class="btn sm" id="fitr-newtype">' + icon('filter', 'ic-sm') + ' صنف جديد في القائمة</button>' +
         '</div>' +
       '</div>' +
-    '</div>' +
+    '</div></div>' +
     '<div class="alert info" style="margin-top:14px">' + icon('alert') + '<div>هذه العملية تُسجَّل على <b>حساب السندات والصناديق</b> فقط. اشتراكات المعتكفين لها حسابها المستقل في قسم الاعتكاف.</div></div>' +
     (rec ? '<div class="small muted" style="margin-top:10px">رقم العملية: ' + esc(rec.code) + '</div>' : '');
 
+  const fitrWrap = body.querySelector('#fitr-wrap');
   const fitrChk = body.querySelector('#f-fitr');
   const fitrBody = body.querySelector('#fitr-body');
   const rowsHost = body.querySelector('#fitr-rows');
@@ -3100,17 +3111,35 @@ async function donationForm(rec, data, onDone) {
     } catch (e) { UI.toast(e.message, 'err'); }
   };
 
-  // لو الصندوق زكاة الفطر أو التبرع قديم فيه بنود → افتح الشبكة تلقائيًا
+  // أصناف زكاة الفطر تظهر فقط لما يكون الصندوق المختار «زكاة الفطر»
   const isFitrFund = () => {
     const f = funds.find(x => x.id === fundSel.value);
     return f ? U.norm(f.name).includes(U.norm('زكاة الفطر')) : false;
   };
-  fundSel.onchange = () => { if (isFitrFund()) setFitr(true); };
-  if (recItems.length) { setFitr(true); recItems.forEach(it => addRow(it)); }
-  else if (isFitrFund()) setFitr(true);
+  const clearFitr = () => {
+    rowsHost.innerHTML = '';
+    totalEl.textContent = U.fmtMoney(0, false);
+  };
+  const syncFitr = (open) => {
+    const on = isFitrFund();
+    // تبرع قديم فيه بنود وصندوقه مش زكاة الفطر: نعرضه عشان مايضيعش، والحفظ يطلبه يصحح الصندوق
+    const legacy = recItems.length > 0 && !on;
+    fitrWrap.hidden = !(on || legacy);
+    if (!(on || legacy)) {
+      const wasAuto = amountEl.readOnly;
+      clearFitr();
+      setFitr(false);
+      if (wasAuto) amountEl.value = '';
+      return;
+    }
+    setFitr(open === undefined ? true : !!open);
+  };
+  fundSel.onchange = () => syncFitr();
+  if (recItems.length) { syncFitr(true); recItems.forEach(it => addRow(it)); }
+  else syncFitr();
 
   const collectItems = () => {
-    if (!fitrChk.checked) return [];
+    if (fitrWrap.hidden || !fitrChk.checked) return [];
     return [...rowsHost.querySelectorAll('tr')].map(tr => {
       const sel = tr.querySelector('[data-type]');
       const opt = sel.options[sel.selectedIndex];
@@ -3130,7 +3159,8 @@ async function donationForm(rec, data, onDone) {
   const m = UI.modal({ title: rec ? 'تعديل تبرع' : 'تسجيل تبرع جديد', body: body, footer: footer, size: 'lg' });
   footer.querySelector('[data-save]').onclick = async () => {
     const items = collectItems();
-    if (fitrChk.checked && !items.length) return UI.toast('أضف صنفًا واحدًا على الأقل أو ألغِ تفعيل «تبرع بأصناف»', 'err');
+    if (items.length && !isFitrFund()) return UI.toast('أصناف زكاة الفطر تُسجَّل على صندوق «زكاة الفطر» فقط — اختار الصندوق ده أو احذف الأصناف', 'err');
+    if (!fitrWrap.hidden && fitrChk.checked && !items.length) return UI.toast('أضف صنفًا واحدًا على الأقل أو ألغِ تفعيل «تبرع بأصناف»', 'err');
     const payload = {
       date: body.querySelector('#f-date').value,
       donor: body.querySelector('#f-donor').value,
