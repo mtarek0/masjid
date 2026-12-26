@@ -664,12 +664,14 @@ class SupabaseAdapter {
   }
   async all(table) { const r = (await this._req(this._table(table) + '?select=*')) || []; return r.map(x => this._out(x)); }
   async get(table, id) { const r = await this._req(this._table(table) + '?select=*&id=eq.' + encodeURIComponent(id)); return this._out((r && r[0]) || null); }
-  _clean(row) {
+  _clean(row, table) {
     // في قاعدة البيانات: amount_minor = المبلغ بالقروش، و amount عمود محسوب
+    // جداول البنود (donation_items) فيها عمود amount عادي بالقروش — بدون تحويل
+    const plain = (table === 'donation_items');
     const out = {};
     Object.keys(row).forEach(k => {
       if (row[k] === undefined) return;
-      if (k === 'amount') { out.amount_minor = row[k]; return; }
+      if (k === 'amount' && !plain) { out.amount_minor = row[k]; return; }
       out[k] = row[k];
     });
     return out;
@@ -681,11 +683,11 @@ class SupabaseAdapter {
     return row;
   }
   async insert(table, row) {
-    const r = await this._req(this._table(table) + '?select=*', { method: 'POST', body: this._clean(row) });
+    const r = await this._req(this._table(table) + '?select=*', { method: 'POST', body: this._clean(row, table) });
     return this._out(r && r[0]);
   }
   async update(table, id, patch) {
-    const r = await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id) + '&select=*', { method: 'PATCH', body: this._clean(patch) });
+    const r = await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id) + '&select=*', { method: 'PATCH', body: this._clean(patch, table) });
     return this._out(r && r[0]);
   }
   async remove(table, id) { await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }); return true; }
