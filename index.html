@@ -3982,9 +3982,9 @@ function intWords(n) {
   if (n === 0) return 'صفر';
   const parts = [];
   const groups = [
-    { v: 1000000000, one: 'مليار', two: 'ملياران', few: 'مليارات', many: 'مليار' },
-    { v: 1000000, one: 'مليون', two: 'مليونان', few: 'ملايين', many: 'مليون' },
-    { v: 1000, one: 'ألف', two: 'ألفان', few: 'آلاف', many: 'ألف' }
+    { v: 1000000000, one: 'مليار', two: 'ملياران', few: 'مليارات', many: 'مليارًا' },
+    { v: 1000000, one: 'مليون', two: 'مليونان', few: 'ملايين', many: 'مليونًا' },
+    { v: 1000, one: 'ألف', two: 'ألفان', few: 'آلاف', many: 'ألفًا' }
   ];
   let rest = n;
   groups.forEach(g => {
@@ -4006,14 +4006,15 @@ function moneyWords(n, forms) {
   if (n === 1) return forms.one;
   if (n === 2) return forms.two;
   if (n >= 3 && n <= 10) return intWords(n) + ' ' + forms.few;
+  if (n % 1000 === 0 && n >= 1000) return intWords(n) + ' ' + forms.single;
   return intWords(n) + ' ' + forms.many;
 }
 
 U.tafqit = function (minor) {
   const v = Math.abs(Math.round(Number(minor) || 0));
   const pounds = Math.floor(v / 100), piasters = v % 100;
-  const EGP = { one: 'جنيه مصري واحد', two: 'جنيهان مصريان', few: 'جنيهات مصرية', many: 'جنيهًا مصريًا' };
-  const PIA = { one: 'قرش واحد', two: 'قرشان', few: 'قروش', many: 'قرشًا' };
+  const EGP = { one: 'جنيه مصري واحد', two: 'جنيهان مصريان', few: 'جنيهات مصرية', many: 'جنيهًا مصريًا', single: 'جنيه مصري' };
+  const PIA = { one: 'قرش واحد', two: 'قرشان', few: 'قروش', many: 'قرشًا', single: 'قرش' };
   let s = pounds ? moneyWords(pounds, EGP) : '';
   if (piasters) s += (s ? ' و' : '') + moneyWords(piasters, PIA);
   if (!s) s = 'صفر جنيه';
@@ -4161,6 +4162,429 @@ V.find = async function (ctx) {
     };
   });
 };
+})(window);
+
+/* ---- xlsxw.js ---- */
+/* =========================================================================
+   xlsxw.js — كاتب ملفات Excel (.xlsx) داخل المتصفح بدون مكتبات خارجية
+   يبني ملفًا مضغوطًا (ZIP بدون ضغط) من XML، ورقة لكل جدول، واجهة عربية RTL.
+   ========================================================================= */
+(function (global) {
+'use strict';
+
+/* ---------------------- CRC32 + ZIP (store) ---------------------- */
+let CRC_TABLE = null;
+function crcTable() {
+  if (CRC_TABLE) return CRC_TABLE;
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  CRC_TABLE = t;
+  return t;
+}
+function crc32(bytes) {
+  const t = crcTable();
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) c = t[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+function utf8(str) { return new TextEncoder().encode(str); }
+
+function dosTime(d) {
+  const time = ((d.getHours() & 0x1F) << 11) | ((d.getMinutes() & 0x3F) << 5) | ((d.getSeconds() / 2) & 0x1F);
+  const date = (((d.getFullYear() - 1980) & 0x7F) << 9) | (((d.getMonth() + 1) & 0x0F) << 5) | (d.getDate() & 0x1F);
+  return { time, date };
+}
+
+function zip(files) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  const now = new Date();
+  const dt = dosTime(now);
+  files.forEach(f => {
+    const nameBytes = utf8(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+    const local = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(local.buffer);
+    dv.setUint32(0, 0x04034b50, true);
+    dv.setUint16(4, 20, true);       // version needed
+    dv.setUint16(6, 0x0800, true);   // flags: UTF-8 names
+    dv.setUint16(8, 0, true);        // method: store
+    dv.setUint16(10, dt.time, true);
+    dv.setUint16(12, dt.date, true);
+    dv.setUint32(14, crc, true);
+    dv.setUint32(18, data.length, true);
+    dv.setUint32(22, data.length, true);
+    dv.setUint16(26, nameBytes.length, true);
+    dv.setUint16(28, 0, true);
+    local.set(nameBytes, 30);
+    chunks.push(local, data);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dt.time, true);
+    cv.setUint16(14, dt.date, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+    central.push(cd);
+
+    offset += local.length + data.length;
+  });
+  const centralSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  return new Blob(chunks.concat(central, [end]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+/* ---------------------- XML helpers ---------------------- */
+function xmlEsc(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    // إزالة المحارف غير المسموح بها في XML
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+}
+function colName(i) {
+  let s = '', n = i;
+  while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
+  return s;
+}
+
+function sheetXml(sheet) {
+  const header = sheet.header || [];
+  const rows = sheet.rows || [];
+  const cols = header.length;
+  let xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<sheetViews><sheetView rightToLeft="1" workbookViewId="0">' +
+    (sheet.freezeHeader !== false ? '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' : '') +
+    '</sheetView></sheetViews>' +
+    '<sheetFormatPr defaultRowHeight="15"/>';
+  if (sheet.widths && sheet.widths.length) {
+    xml += '<cols>' + sheet.widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>';
+  }
+  xml += '<sheetData>';
+  if (header.length) {
+    xml += '<row r="1" ht="20" customHeight="1">' + header.map((h, i) =>
+      '<c r="' + colName(i) + '1" t="inlineStr" s="1"><is><t xml:space="preserve">' + xmlEsc(h) + '</t></is></c>').join('') + '</row>';
+  }
+  rows.forEach((row, ri) => {
+    const r = ri + 2;
+    let cells = '';
+    for (let ci = 0; ci < cols; ci++) {
+      const v = row[ci];
+      if (v === null || v === undefined || v === '') continue;
+      const ref = colName(ci) + r;
+      if (typeof v === 'number' && isFinite(v)) {
+        cells += '<c r="' + ref + '"><v>' + v + '</v></c>';
+      } else {
+        cells += '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
+      }
+    }
+    xml += '<row r="' + r + '">' + cells + '</row>';
+  });
+  xml += '</sheetData></worksheet>';
+  return xml;
+}
+
+const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>' +
+  '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+  '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+  '</styleSheet>';
+
+/* ---------------------- بناء المصنف ---------------------- */
+function build(sheets) {
+  const list = sheets.filter(s => s && s.name);
+  const files = [];
+  const sheetEntries = list.map((s, i) => ({ i, s }));
+
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    sheetEntries.map(e => '<Override PartName="/xl/worksheets/sheet' + (e.i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('') +
+    '</Types>';
+
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>';
+
+  const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<bookViews><workbookView activeTab="0"/></bookViews>' +
+    '<sheets>' + sheetEntries.map(e => '<sheet name="' + xmlEsc(e.s.name).slice(0, 31) + '" sheetId="' + (e.i + 1) + '" r:id="rId' + (e.i + 1) + '"/>').join('') + '</sheets></workbook>';
+
+  const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    sheetEntries.map(e => '<Relationship Id="rId' + (e.i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (e.i + 1) + '.xml"/>').join('') +
+    '<Relationship Id="rId' + (list.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '</Relationships>';
+
+  files.push({ name: '[Content_Types].xml', data: utf8(contentTypes) });
+  files.push({ name: '_rels/.rels', data: utf8(rels) });
+  files.push({ name: 'xl/workbook.xml', data: utf8(workbook) });
+  files.push({ name: 'xl/_rels/workbook.xml.rels', data: utf8(wbRels) });
+  files.push({ name: 'xl/styles.xml', data: utf8(STYLES) });
+  sheetEntries.forEach(e => {
+    files.push({ name: 'xl/worksheets/sheet' + (e.i + 1) + '.xml', data: utf8(sheetXml(e.s)) });
+  });
+  return zip(files);
+}
+
+function download(filename, sheets) {
+  const blob = build(sheets);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return blob;
+}
+
+global.XLSXWriter = { build, download };
+})(window);
+
+/* ---- backup.js ---- */
+/* =========================================================================
+   backup.js — نسخة احتياطية كاملة: كل جدول في ورقة Excel، ملف واحد
+   ========================================================================= */
+(function (global) {
+'use strict';
+const U = global.U, UI = global.UI, DB = global.DB, Session = global.Session, Settings = global.Settings;
+const esc = U.esc, icon = UI.icon;
+const V = global.Views;
+
+const STATUS = { posted: 'مسجلة', void: 'ملغاة', active: 'نشط', archived: 'مؤرشف' };
+const ROLE = { admin: 'مدير رئيسي', manager: 'مدير', accountant: 'محاسب', viewer: 'مطّلع' };
+const TABLE_LABEL = {
+  users: 'المستخدمون', settings_kv: 'الإعدادات', funds: 'الصناديق', fund_categories: 'تصنيفات الصناديق',
+  donations: 'التبرعات', fund_expenses: 'مصروفات الصناديق', itikaf_categories: 'تصنيفات الاعتكاف',
+  itikaf_expenses: 'مصروفات الاعتكاف', mutakifeen: 'المعتكفون', mutakif_payments: 'دفعات المعتكفين',
+  audit_log: 'سجل النشاطات', counters: 'عدّادات الأرقام', donation_items: 'أصناف زكاة الفطر',
+  donation_item_types: 'أنواع الأصناف', cash_counts: 'جرد الخزنة', cash_count_lines: 'بنود جرد الخزنة'
+};
+
+function pounds(minor) { return Number(minor || 0) / 100; }
+function dt(v) { return v ? String(v).slice(0, 10) : ''; }
+function yes(b) { return b ? 'نعم' : 'لا'; }
+
+function buildSheets(data, extras) {
+  const fundMap = new Map((data.funds || []).map(f => [f.id, f.name]));
+  const fundCatMap = new Map((data.fund_categories || []).map(c => [c.id, c.name]));
+  const ikaCatMap = new Map((data.itikaf_categories || []).map(c => [c.id, c.name]));
+  const mkMap = new Map((data.mutakifeen || []).map(m => [m.id, m.name]));
+  const donMap = new Map((data.donations || []).map(d => [d.id, d.code]));
+  const countMap = new Map((data.cash_counts || []).map(c => [c.id, c.code]));
+
+  const sheets = [];
+
+  sheets.push({
+    name: 'التبرعات',
+    header: ['رقم العملية', 'التاريخ', 'المتبرع', 'الصندوق المستفيد', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'ألغاها', 'سجلها', 'تاريخ التسجيل'],
+    widths: [18, 12, 26, 22, 14, 30, 10, 24, 16, 16, 18],
+    rows: U.sortBy(data.donations || [], d => String(d.date), 'desc').map(d => [
+      d.code, dt(d.date), d.donor, fundMap.get(d.fund_id) || '', pounds(d.amount), d.notes || '',
+      STATUS[d.status] || d.status || '', d.void_reason || '', d.voided_by_name || '', d.created_by_name || '', dt(d.created_at)
+    ])
+  });
+
+  sheets.push({
+    name: 'أصناف زكاة الفطر',
+    header: ['رقم التبرع', 'نوع الصنف', 'عدد الأفراد', 'المبلغ (جنيه)', 'التاريخ'],
+    widths: [18, 24, 12, 14, 12],
+    rows: (data.donation_items || []).map(it => {
+      const don = (data.donations || []).find(d => d.id === it.donation_id) || {};
+      const type = (data.donation_item_types || []).find(t => t.id === it.item_type_id) || {};
+      return [don.code || '', it.item_name || type.name || '', it.people_count, pounds(it.amount), dt(don.date)];
+    })
+  });
+
+  sheets.push({
+    name: 'مصروفات الصناديق',
+    header: ['رقم العملية', 'التاريخ', 'الصندوق', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 22, 18, 30, 14, 26, 10, 24, 16],
+    rows: U.sortBy(data.fund_expenses || [], d => String(d.date), 'desc').map(e => [
+      e.code, dt(e.date), fundMap.get(e.fund_id) || '', fundCatMap.get(e.category_id) || e.category_name || '',
+      e.description, pounds(e.amount), e.notes || '', STATUS[e.status] || e.status || '', e.void_reason || '', e.created_by_name || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'الصناديق',
+    header: ['الصندوق', 'الوصف', 'نشط', 'مؤرشف', 'تاريخ الإنشاء'],
+    widths: [26, 36, 8, 8, 14],
+    rows: (data.funds || []).map(f => [f.name, f.description || '', yes(f.active), yes(f.archived), dt(f.created_at)])
+  });
+
+  sheets.push({
+    name: 'تصنيفات الصناديق',
+    header: ['التصنيف', 'نشط', 'مؤرشف'],
+    widths: [26, 8, 8],
+    rows: (data.fund_categories || []).map(c => [c.name, yes(c.active), yes(c.archived)])
+  });
+
+  sheets.push({
+    name: 'المعتكفون',
+    header: ['الرقم التعريفي', 'الاسم', 'الهاتف', 'البريد', 'الحالة', 'ملاحظات', 'تاريخ التسجيل'],
+    widths: [16, 26, 16, 24, 10, 30, 16],
+    rows: (data.mutakifeen || []).map(m => [m.code, m.name, m.phone || '', m.email || '', STATUS[m.status] || m.status || '', m.notes || '', dt(m.created_at)])
+  });
+
+  sheets.push({
+    name: 'دفعات المعتكفين',
+    header: ['رقم الإيصال', 'التاريخ', 'المعتكف', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 26, 14, 26, 10, 24, 16],
+    rows: U.sortBy(data.mutakif_payments || [], p => String(p.date), 'desc').map(p => [
+      p.code, dt(p.date), mkMap.get(p.mutakif_id) || '', pounds(p.amount), p.notes || '',
+      STATUS[p.status] || p.status || '', p.void_reason || '', p.created_by_name || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'مصروفات الاعتكاف',
+    header: ['رقم العملية', 'التاريخ', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 18, 30, 14, 26, 10, 24, 16],
+    rows: U.sortBy(data.itikaf_expenses || [], e => String(e.date), 'desc').map(e => [
+      e.code, dt(e.date), ikaCatMap.get(e.category_id) || e.category_name || '', e.description,
+      pounds(e.amount), e.notes || '', STATUS[e.status] || e.status || '', e.void_reason || '', e.created_by_name || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'تصنيفات الاعتكاف',
+    header: ['التصنيف', 'نشط', 'مؤرشف'],
+    widths: [26, 8, 8],
+    rows: (data.itikaf_categories || []).map(c => [c.name, yes(c.active), yes(c.archived)])
+  });
+
+  sheets.push({
+    name: 'جرد الخزنة',
+    header: ['رقم الجرد', 'التاريخ', 'الدفتري (جنيه)', 'الفعلي (جنيه)', 'الفرق (جنيه)', 'ملاحظات', 'اللي عمله'],
+    widths: [18, 12, 16, 16, 16, 30, 18],
+    rows: U.sortBy(data.cash_counts || [], c => String(c.date), 'desc').map(c => [
+      c.code, dt(c.date), pounds(c.total_book), pounds(c.total_actual), pounds(c.total_diff), c.notes || '', c.created_by_name || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'بنود جرد الخزنة',
+    header: ['رقم الجرد', 'الصندوق', 'الدفتري (جنيه)', 'الفعلي (جنيه)', 'الفرق (جنيه)', 'ملاحظات'],
+    widths: [18, 26, 16, 16, 16, 26],
+    rows: (data.cash_count_lines || []).map(l => [
+      countMap.get(l.count_id) || '', l.fund_name || '',
+      pounds(l.book_amount), l.actual_amount === null || l.actual_amount === undefined ? 'لم يُجرد' : pounds(l.actual_amount),
+      pounds(l.diff), l.notes || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'المستخدمون',
+    header: ['الاسم', 'اسم المستخدم', 'البريد', 'الصلاحية', 'نشط', 'تاريخ الإضافة'],
+    widths: [24, 18, 28, 14, 8, 16],
+    rows: (data.users || []).map(u => [u.name, u.username, u.email || '', ROLE[u.role] || u.role || '', yes(u.active), dt(u.created_at)])
+  });
+
+  sheets.push({
+    name: 'الإعدادات',
+    header: ['الإعداد', 'القيمة'],
+    widths: [26, 40],
+    rows: (data.settings_kv || []).map(s => [s.key, typeof s.value === 'object' ? JSON.stringify(s.value) : String(s.value === null ? '' : s.value)])
+  });
+
+  sheets.push({
+    name: 'سجل النشاطات',
+    header: ['التاريخ والوقت', 'المستخدم', 'الدور', 'العملية', 'الجدول', 'معرّف السجل', 'ملاحظة'],
+    widths: [20, 18, 14, 12, 18, 22, 30],
+    rows: U.sortBy(data.audit_log || [], a => String(a.ts), 'desc').slice(0, 5000).map(a => [
+      String(a.ts || '').replace('T', ' ').slice(0, 19), a.user_name || '', ROLE[a.user_role] || a.user_role || '',
+      a.action || '', a.entity || '', a.entity_id || '', a.note || ''
+    ])
+  });
+
+  sheets.push({
+    name: 'ملخص',
+    header: ['البيان', 'القيمة'],
+    widths: [34, 40],
+    rows: [
+      ['اسم المسجد', Settings.get('mosque_name') || ''],
+      ['تاريخ تصدير النسخة', U.today() + ' ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })],
+      ['اللي صدّر النسخة', Session.user ? Session.user.name : ''],
+      ['عدد الجداول', sheets.length + 1],
+      ['إجمالي التبرعات (جنيه)', pounds(U.sum(data.donations || [], d => d.amount))],
+      ['إجمالي مصروفات الصناديق (جنيه)', pounds(U.sum(data.fund_expenses || [], d => d.amount))],
+      ['إجمالي اشتراكات المعتكفين (جنيه)', pounds(U.sum(data.mutakif_payments || [], d => d.amount))],
+      ['إجمالي مصروفات الاعتكاف (جنيه)', pounds(U.sum(data.itikaf_expenses || [], d => d.amount))]
+    ]
+  });
+
+  return sheets;
+}
+
+V.backup = async function (ctx) {
+  const data = await DB.exportAll();
+  const counts = Object.keys(data).map(k => ({ table: k, n: (data[k] || []).length })).filter(x => x.n >= 0);
+  const lastAudit = (data.audit_log || []).length;
+
+  const html = pageHead('النسخة الاحتياطية', 'كل جداول النظام في ملف Excel واحد — ورقة لكل جدول، تفتح على أي جهاز خارج النظام',
+    '<button class="btn primary" data-backup>' + icon('download', 'ic-sm') + ' تنزيل النسخة الكاملة</button>') +
+    '<div class="alert info" style="margin-bottom:16px">' + icon('alert') +
+    '<div><b>ملف واحد بكل حاجة:</b> التبرعات وأصناف زكاة الفطر، الصناديق وتصنيفاتها، مصروفات الصناديق، المعتكفين ودفعاتهم ومصروفات الاعتكاف، جرد الخزنة وبنوده، المستخدمين، الإعدادات، وسجل النشاطات. المبالغ بالجنيه (مش بالقروش)، والتواريخ نصّية زي ما هي، والعربي بيطلع سليم في Excel.</div></div>' +
+    '<div class="card"><div class="card-h">' + icon('download', 'ic-sm') + '<h3>اللي هيتصدّر</h3><span class="hint" style="margin-inline-start:auto">' + U.fmtInt(counts.length) + ' جدول</span></div>' +
+      UI.table({
+        columns: [
+          { key: 'table', label: 'الجدول', render: r => '<b>' + esc(TABLE_LABEL[r.table] || r.table) + '</b> <span class="mono small muted">' + esc(r.table) + '</span>' },
+          { key: 'n', label: 'عدد الصفوف', cls: 'num', render: r => U.fmtInt(r.n) }
+        ],
+        rows: counts, emptyText: 'مفيش بيانات'
+      }) + '</div>' +
+    '<div class="small muted" style="margin-top:10px">سجل النشاطات بيتم تصدير آخر ' + U.fmtInt(Math.min(lastAudit, 5000)) + ' سجل.</div>';
+  ctx.set(html);
+  const btn = ctx.root.querySelector('[data-backup]');
+  btn.onclick = () => {
+    try {
+      const sheets = buildSheets(data);
+      global.XLSXWriter.download('نسخة-احتياطية-' + (Settings.get('mosque_name') || 'المسجد') + '-' + U.today() + '.xlsx', sheets);
+      UI.toast('تم تنزيل النسخة الاحتياطية (' + sheets.length + ' ورقة)');
+    } catch (e) { UI.toast('تعذّر إنشاء الملف: ' + e.message, 'err'); }
+  };
+};
+
+global.buildBackupSheets = buildSheets;
 })(window);
 
 /* ---- reports.js ---- */
@@ -5032,6 +5456,7 @@ const ROUTES = [
   { path: 'counts', view: 'cashCount', title: 'جرد الخزنة', section: 'funds', icon: 'wallet' },
   { path: 'counts/:id', view: 'cashCountDetail', title: 'محضر جرد', section: 'funds', icon: 'wallet', hidden: true },
   { path: 'find', view: 'find', title: 'البحث برقم العملية', section: null, icon: 'search' },
+  { path: 'backup', view: 'backup', title: 'النسخة الاحتياطية', section: 'settings', icon: 'download' },
   { path: 'itikaf', view: 'itikaf', title: 'الاعتكاف', section: 'itikaf', icon: 'itikaf' },
   { path: 'itikaf/m/:id', view: 'mutakifDetail', title: 'كشف معتكف', section: 'itikaf', icon: 'itikaf', hidden: true },
   { path: 'reports', view: 'reports', title: 'التقارير', section: 'reports', icon: 'reports' },
@@ -5318,8 +5743,8 @@ const App = {
           '<div class="sb-sec">الحسابات</div>' +
           nav.filter(r => ['dashboard', 'donations', 'funds', 'counts', 'itikaf', 'reports'].indexOf(r.path) >= 0).map(r =>
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
-          (nav.some(r => ['users', 'audit', 'settings'].indexOf(r.path) >= 0) ? '<div class="sb-sec">الإدارة</div>' : '') +
-          nav.filter(r => ['users', 'audit', 'settings'].indexOf(r.path) >= 0).map(r =>
+          (nav.some(r => ['users', 'audit', 'settings', 'backup'].indexOf(r.path) >= 0) ? '<div class="sb-sec">الإدارة</div>' : '') +
+          nav.filter(r => ['users', 'audit', 'settings', 'backup'].indexOf(r.path) >= 0).map(r =>
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
         '</nav>' +
         '<div class="sb-foot"><div class="sb-user"><div class="av">' + esc((u.name || '?').slice(0, 1)) + '</div>' +
