@@ -606,6 +606,15 @@ html.dark .sw::after{background:#e8dcc8}
 html.dark .toast{background:#242019;color:var(--ink);border-color:var(--line)}
 html.dark .login-card{background:var(--card);border-color:var(--line)}
 html.dark table.tbl tbody tr:hover{background:#221e19}
+/* ---------- تليفون: شريط البحث واضح وكبير (في آخر الملف عشان يكسب القواعد الأساسية) ---------- */
+@media(max-width:640px){
+  .tb-search{display:flex;align-items:stretch;order:3;flex:1 1 100%;width:100%;min-width:0;margin:0;border-radius:11px;overflow:hidden}
+  .tb-search input{width:100%;flex:1 1 auto;min-width:0;padding:12px 13px;font-size:14px;background:transparent}
+  .tb-search button{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;flex:0 0 auto;min-width:78px;padding:0 14px;min-height:46px;white-space:nowrap}
+  .tb-search button::after{content:'بحث';font-weight:700;font-size:13px}
+  .tb-search button svg{width:15px;height:15px}
+  .tb-search input::placeholder{font-size:13.5px;color:var(--muted)}
+}
 
 </style>
 </head>
