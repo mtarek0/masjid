@@ -2747,14 +2747,16 @@ V.donations = async function (ctx) {
   }
 };
 
-const DEFAULT_ITEM_TYPES = ['مكرونة', 'رز', 'فاصوليا', 'لوبيا', 'عدس'];
+const DEFAULT_ITEM_TYPES = ['مكرونة', 'رز', 'عدس', 'فاصوليا', 'لوبيا', 'بلح', 'زبيب'];
+// قائمة واحدة مشتركة: أصناف زكاة الفطر هي نفسها تصنيفات المصروف
+function itemTypeList(data) { return (data.fundCats || []).filter(t => t.active !== false && !t.archived); }
 async function donationForm(rec, data, onDone) {
   const funds = data.funds.filter(f => !f.archived || (rec && f.id === rec.fund_id));
-  let types = (data.itemTypes || []).filter(t => t.active !== false);
+  let types = itemTypeList(data);
   if (!types.length) {
-    for (const n of DEFAULT_ITEM_TYPES) { try { await Svc.addItemType(n); } catch (e) { } }
-    data = await Q.loadCore();
-    types = (data.itemTypes || []).filter(t => t.active !== false);
+    for (const n of DEFAULT_ITEM_TYPES) { try { await Svc.createCategory('funds', n); } catch (e) { } }
+    data = await Q.loadCore(true);
+    types = itemTypeList(data);
   }
   const recItems = rec ? (data.donationItems || []).filter(x => x.donation_id === rec.id) : [];
   const body = document.createElement('div');
@@ -2846,7 +2848,7 @@ async function donationForm(rec, data, onDone) {
     const name = await UI.promptDialog({ title: 'صنف جديد', label: 'اسم الصنف (مثال: مكرونة)', ok: 'إضافة' });
     if (!name) return;
     try {
-      const saved = await Svc.addItemType(name);
+      const saved = await Svc.createCategory('funds', name);
       itemTypes.push(saved);
       [...rowsHost.querySelectorAll('[data-type]')].forEach(sel => {
         const cur = sel.value;
@@ -3356,11 +3358,16 @@ V.fundDetail = async function (ctx) {
 function fundExpenseForm(rec, data, onDone, presetFund) {
   const funds = data.funds.filter(f => !f.archived || (rec && f.id === rec.fund_id));
   const cats = data.fundCats.filter(c => !c.archived || (rec && c.id === rec.category_id));
+  const balancesById = new Map(Q.fundBalances(data).map(b => [b.fund.id, b.balance]));
   const body = document.createElement('div');
   body.innerHTML = '<div class="form-grid">' +
     UI.field('تاريخ الصرف', '<input type="date" class="input" id="e-date" value="' + esc(rec ? rec.date : U.today()) + '">', { req: true }) +
     UI.field('المبلغ (ج.م)', '<input class="input num" id="e-amount" inputmode="decimal" value="' + (rec ? U.toMajor(rec.amount).toFixed(2) : '') + '">', { req: true }) +
-    UI.field('الصندوق المصروف منه', UI.selectHtml('e-fund', [{ value: '', label: '— اختر الصندوق —' }].concat(funds.map(f => ({ value: f.id, label: f.name }))), rec ? rec.fund_id : (presetFund || '')), { req: true }) +
+    UI.field('الصندوق المصروف منه', '<input class="input" id="e-fund-q" placeholder="اكتب للبحث في الصناديق…" autocomplete="off">' +
+      UI.selectHtml('e-fund', [{ value: '', label: '— اختر الصندوق —' }].concat(funds.map(f => {
+        const b = balancesById.get(f.id) || 0;
+        return { value: f.id, label: f.name + ' — الرصيد ' + U.fmtMoney(b, false) };
+      })), rec ? rec.fund_id : (presetFund || '')), { req: true, help: 'الرصيد الحالي ظاهر جنب كل صندوق. اكتب جزء من الاسم لتصفية القائمة.' }) +
     UI.field('تصنيف المصروف', UI.selectHtml('e-cat', [{ value: '', label: '— اختر التصنيف —' }].concat(cats.map(c => ({ value: c.id, label: c.name }))), rec ? rec.category_id : ''), { req: true }) +
     UI.field('البيان / وصف المصروف', '<input class="input" id="e-desc" value="' + esc(rec ? rec.description : '') + '" placeholder="مثال: شنط غذائية لـ ٢٠ أسرة">', { req: true, full: true }) +
     UI.field('ملاحظات', '<textarea class="input" id="e-notes" rows="2">' + esc(rec ? rec.notes : '') + '</textarea>', { full: true }) +
@@ -3370,6 +3377,20 @@ function fundExpenseForm(rec, data, onDone, presetFund) {
   footer.className = 'row'; footer.style.width = '100%';
   footer.innerHTML = '<button class="btn primary" data-save>حفظ</button><button class="btn" data-close>إلغاء</button>';
   const m = UI.modal({ title: rec ? 'تعديل مصروف' : 'تسجيل مصروف على صندوق', body: body, footer: footer, size: 'lg' });
+  // بحث بالكتابة داخل قائمة الصناديق (بيشتغل مع أي عدد صناديق)
+  const fq = body.querySelector('#e-fund-q');
+  const fsel = body.querySelector('#e-fund');
+  const allOpts = [...fsel.options].map(o => ({ value: o.value, label: o.textContent }));
+  fq.oninput = () => {
+    const q = U.norm(fq.value);
+    const cur = fsel.value;
+    fsel.innerHTML = allOpts
+      .filter(o => !o.value || !q || U.norm(o.label).includes(q))
+      .map(o => '<option value="' + esc(o.value) + '">' + esc(o.label) + '</option>').join('');
+    if ([...fsel.options].some(o => o.value === cur)) fsel.value = cur;
+    if (fsel.options.length === 2 && fq.value.trim()) fsel.selectedIndex = 1;
+  };
+  fq.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); const o = [...fsel.options].find(x => x.value); if (o) fsel.value = o.value; } };
   footer.querySelector('[data-save]').onclick = async () => {
     const payload = {
       date: body.querySelector('#e-date').value, amount: body.querySelector('#e-amount').value,
