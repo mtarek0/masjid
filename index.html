@@ -2554,7 +2554,7 @@ V.dashboard = async function (ctx) {
       return '<div class="alert danger lowbal" style="margin-bottom:18px">' + icon('alert') +
         '<div style="width:100%"><b>تنبيه: ' + U.fmtInt(low.length) + ' صندوق تحت الحد الأدنى</b>' +
         '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">' +
-        low.map(b => '<a class="low-chip" href="#/funds/' + b.fund.id + '">' + esc(b.fund.name) + ' — الرصيد ' + U.fmtMoney(b.balance, false) + ' (الحد ' + U.fmtMoney(b.minBalance, false) + ')</a>').join('') +
+        low.map(b => '<a class="low-chip" href="#/funds/' + b.fund.id + '">' + esc(b.fund.name) + ' — الرصيد ' + U.fmtMoney(b.balance, false) + ' · الحد ' + U.fmtMoney(b.minBalance, false) + ' · ناقص ' + U.fmtMoney(b.shortfall, false) + '</a>').join('') +
         '</div></div></div>';
     })() +
     '<div class="alert info" style="margin-bottom:18px">' + icon('alert') + '<div><b>الحسابان منفصلان تمامًا:</b> لا تُدمج إيرادات أو مصروفات أو أرصدة حساب السندات والصناديق مع حساب الاعتكاف في أي تقرير أو إجمالي. الملخص أعلاه للمتابعة فقط.</div></div>' +
