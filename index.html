@@ -7,6 +7,12 @@
 <title>نظام إدارة حسابات المسجد</title>
 <meta name="description" content="نظام محاسبي متكامل لإدارة تبرعات المسجد وصنادقه وحساب الاعتكاف — حسابان ماليان مستقلان تمامًا.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f766e'/%3E%3Cpath d='M32 14c5 5 8 8 8 12a8 8 0 0 1-16 0c0-4 3-7 8-12z' fill='%23f0d9a8'/%3E%3Cpath d='M16 50V36c0-4 7-7 16-7s16 3 16 7v14z' fill='%23fff'/%3E%3Cpath d='M28 50v-8a4 4 0 0 1 8 0v8z' fill='%230f766e'/%3E%3C/svg%3E">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="مسجد الحق">
+<meta name="application-name" content="مسجد الحق">
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&display=swap');
 
@@ -4915,6 +4921,13 @@ global.App = App;
 document.addEventListener('DOMContentLoaded', () => { App.boot(); });
 })(window);
 
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(function () { });
+  });
+}
 </script>
 </body>
 </html>
