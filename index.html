@@ -615,6 +615,18 @@ html.dark table.tbl tbody tr:hover{background:#221e19}
   .tb-search button svg{width:15px;height:15px}
   .tb-search input::placeholder{font-size:13.5px;color:var(--muted)}
 }
+/* ---------- تليفون: تابات كاملة القراءة (بتلتف لسطر تاني بدل ما تتقطع) ---------- */
+@media(max-width:640px){
+  .tabs{flex-wrap:wrap;overflow:visible;gap:7px;border-bottom:0;padding-bottom:0;margin-bottom:16px}
+  .tab{flex:0 1 auto;max-width:100%;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:9px 12px;font-size:12.5px;color:var(--ink-2);border-bottom:1px solid var(--line);white-space:normal;text-align:center;line-height:1.35}
+  .tab.on{background:var(--brand-l);border-color:var(--brand);color:#8a3600}
+  .tab.on.itikaf{background:var(--gold-l);border-color:var(--gold);color:#6b4a10}
+}
+@media(max-width:640px){
+  html.dark .tab{background:#1c1916;border-color:var(--line);color:var(--ink-2)}
+  html.dark .tab.on{background:var(--brand-l);border-color:var(--brand);color:var(--brand)}
+  html.dark .tab.on.itikaf{background:var(--gold-l);border-color:var(--gold);color:var(--gold)}
+}
 
 </style>
 </head>
