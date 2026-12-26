@@ -452,6 +452,13 @@ html.dark .fitr-box{background:#14212a;border-color:var(--line)}
 html.dark .fitr-tbl tfoot td{background:#17252e}
 html.dark input.readonly{background:#17252e}
 
+/* ---------- جرد الخزنة ---------- */
+.cc-tbl td{padding:7px 9px}
+.cc-tbl .input{padding:6px 9px;font-size:13px}
+.cc-plus{color:var(--ok);font-weight:800}
+.cc-minus{color:var(--danger);font-weight:800}
+.cc-tbl tfoot td{font-weight:800;background:#f7fafb}
+
 </style>
 </head>
 <body>
@@ -571,7 +578,7 @@ global.Crypto2 = Crypto;
 /* ------------------------------ طبقة البيانات ------------------------------ */
 const TABLES = ['users', 'settings_kv', 'funds', 'fund_categories', 'donations', 'fund_expenses',
   'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'audit_log', 'counters',
-  'donation_items', 'donation_item_types'];
+  'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines'];
 
 class LocalAdapter {
   constructor(ns) { this.ns = ns || 'masjid_accounting_v1'; this.mem = null; this.remote = false; }
@@ -992,7 +999,8 @@ async function nextCode(kind) {
     fund_expense: Settings.get('expense_prefix') || 'EXP',
     itikaf_expense: Settings.get('itikaf_prefix') || 'ITK',
     mutakif_payment: Settings.get('payment_prefix') || 'PAY',
-    mutakif: Settings.get('mutakif_prefix') || 'MTK'
+    mutakif: Settings.get('mutakif_prefix') || 'MTK',
+    cash_count: 'CNT'
   };
   const year = new Date().getFullYear();
   const key = kind + ':' + year;
@@ -1276,6 +1284,42 @@ const Svc = {
       await DB.insert('donation_items', Object.assign({}, it, { donation_id: saved.id, created_at: U.nowISO() }));
     }
     await Audit.log('create', 'donations', saved.id, null, Object.assign({}, saved, { items: items.length }));
+    return saved;
+  },
+  async saveCashCount(input) {
+    const me = Session.user;
+    if (!me) throw new Error('يجب تسجيل الدخول أولًا');
+    const lines = Array.isArray(input.lines) ? input.lines : [];
+    if (!lines.length) throw new Error('مفيش صناديق في الجرد');
+    const rows = lines.map((l, i) => {
+      const book = Number(l.book_amount || 0);
+      const actualRaw = l.actual_amount;
+      const hasActual = actualRaw !== '' && actualRaw !== null && actualRaw !== undefined && isFinite(U.toMinor(actualRaw));
+      const actual = hasActual ? U.toMinor(actualRaw) : null;
+      return {
+        id: U.uid('cnl'), fund_id: l.fund_id || null, fund_name: String(l.fund_name || ''),
+        book_amount: book, actual_amount: actual,
+        diff: actual === null ? 0 : actual - book,
+        notes: String(l.notes || ''), position: i
+      };
+    });
+    const counted = rows.filter(r => r.actual_amount !== null);
+    const head = {
+      id: U.uid('cnt'),
+      code: (await nextCode('cash_count')) || ('CNT-' + String(Date.now()).slice(-8)),
+      date: input.date || U.today(), notes: String(input.notes || ''),
+      total_book: U.sum(rows, r => r.book_amount),
+      total_actual: U.sum(counted, r => r.actual_amount),
+      total_diff: U.sum(counted, r => r.diff),
+      created_by: me.id, created_by_name: me.name, created_at: U.nowISO()
+    };
+    const saved = await DB.insert('cash_counts', head);
+    for (const r of rows) {
+      await DB.insert('cash_count_lines', Object.assign({}, r, { count_id: saved.id }));
+    }
+    await Audit.log('create', 'cash_counts', saved.id, null, {
+      code: head.code, date: head.date, funds: rows.length, diff: head.total_diff
+    }, 'جرد خزنة');
     return saved;
   },
   async addItemType(name) {
@@ -1563,9 +1607,9 @@ const Q = {
     return true;
   },
   async loadCore() {
-    const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'donation_items', 'donation_item_types'];
+    const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines'];
     const vals = await Promise.all(keys.map(k => DB.all(k)));
-    return { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9] };
+    return { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9], cashCounts: vals[10], cashCountLines: vals[11] };
   },
   fundBalances(data) {
     const donations = Q.posted(data.donations);
@@ -2924,6 +2968,185 @@ function categoriesDialog(data, onDone) {
 }
 
 global.categoriesDialog = categoriesDialog;
+
+/* =========================================================================
+   جرد الخزنة — مطابقة الرصيد الدفتري مع النقدية الفعلية
+   ========================================================================= */
+V.cashCount = async function (ctx) {
+  const data = await Q.loadCore();
+  const canAdd = Session.can('funds', 'add');
+  const balances = Q.fundBalances(data).filter(b => !b.fund.archived);
+  const counts = U.sortBy(data.cashCounts || [], c => String(c.date) + c.created_at, 'desc');
+  const lines = data.cashCountLines || [];
+  const lastCount = counts[0] || null;
+  const lastDiff = lastCount ? Number(lastCount.total_diff || 0) : 0;
+
+  const histRows = counts.map(c => {
+    const n = lines.filter(l => l.count_id === c.id).length;
+    return Object.assign({}, c, { lines: n });
+  });
+
+  const html = pageHead('جرد الخزنة', 'مطابقة الرصيد الدفتري لكل صندوق مع النقدية الفعلية — تُحفظ كسجل بتاريخه',
+    (canAdd ? '<button class="btn primary" data-new-count>' + icon('plus', 'ic-sm') + ' جرد جديد</button>' : '') +
+    '<button class="btn" data-print>' + icon('print', 'ic-sm') + ' طباعة</button>') +
+    printHead('جرد الخزنة', 'كل الفترات') +
+    '<div class="stats" style="margin-bottom:16px">' +
+      statCard({ label: 'عدد عمليات الجرد', value: U.fmtInt(counts.length), sub: counts.length ? 'آخر جرد: ' + U.fmtDate(lastCount.date) : 'لسه مفيش جرد', icon: 'wallet' }) +
+      statCard({ label: 'آخر فرق في الجرد', value: U.fmtMoney(Math.abs(lastDiff)), sub: lastDiff === 0 ? 'مطابق تمامًا' : (lastDiff > 0 ? 'زيادة في الخزنة' : 'عجز في الخزنة'), icon: lastDiff === 0 ? 'check' : 'alert', tone: lastDiff === 0 ? 'brand' : 'danger' }) +
+      statCard({ label: 'عدد الصناديق النشطة', value: U.fmtInt(balances.length), sub: 'تُجرد كلها في كل عملية', icon: 'funds' }) +
+    '</div>' +
+    '<div class="alert info" style="margin-bottom:16px">' + icon('alert') +
+    '<div><b>الرصيد الدفتري</b> بيتحسب من نفس دفتر التبرعات والمصروفات اللي شاشات الصناديق بتستخدمه، وبيتجمّد جوه الجرد وقت الحفظ — أي تعديل بعد كده على الدفاتر مش هيغيّر جرد قديم.</div></div>' +
+    '<div class="card"><div class="card-h">' + icon('wallet', 'ic-sm') + '<h3>سجل عمليات الجرد</h3><span class="hint" style="margin-inline-start:auto">اضغط «فتح» لعرض جرد قديم أو طباعته</span></div>' +
+      UI.table({
+        columns: [
+          { key: 'code', label: 'رقم الجرد', cls: 'nowrap', render: r => '<span class="mono small">' + esc(r.code) + '</span>' },
+          { key: 'date', label: 'التاريخ', cls: 'nowrap', render: r => U.fmtDate(r.date) },
+          { key: 'by', label: 'اللي عمله', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' },
+          { key: 'lines', label: 'عدد الصناديق', cls: 'num', render: r => U.fmtInt(r.lines) },
+          { key: 'book', label: 'الدفتري', cls: 'num', render: r => U.fmtMoney(r.total_book, false) },
+          { key: 'actual', label: 'الفعلي', cls: 'num', render: r => U.fmtMoney(r.total_actual, false) },
+          { key: 'diff', label: 'الفرق', cls: 'num', render: r => diffBadge(Number(r.total_diff || 0)) }
+        ],
+        rows: histRows, emptyText: 'لسه مفيش عمليات جرد', emptyHint: 'اضغط «جرد جديد» لتبدأ أول جرد', emptyIcon: 'wallet',
+        rowActions: (r) => '<a class="btn sm" href="#/counts/' + r.id + '">فتح</a>'
+      }) + '</div>';
+
+  ctx.set(html);
+  const root = ctx.root;
+  root.querySelector('[data-print]').onclick = () => window.print();
+  const nb = root.querySelector('[data-new-count]');
+  if (nb) nb.onclick = () => cashCountForm(data, () => V.cashCount(ctx));
+};
+
+function ltrNum(v) { return '\u2066' + v + '\u2069'; }
+
+function diffBadge(diff) {
+  if (!diff) return '<span class="badge ok">مطابق</span>';
+  if (diff > 0) return '<span class="badge warn">زيادة ' + ltrNum(U.fmtMoney(diff, false)) + '</span>';
+  return '<span class="badge danger">عجز ' + ltrNum(U.fmtMoney(Math.abs(diff), false)) + '</span>';
+}
+
+function cashCountForm(data, onDone) {
+  const balances = Q.fundBalances(data).filter(b => !b.fund.archived);
+  const body = document.createElement('div');
+  body.innerHTML = '<div class="form-grid">' +
+      UI.field('تاريخ الجرد', '<input type="date" class="input" id="cc-date" value="' + U.today() + '">', { req: true }) +
+      UI.field('ملاحظات عامة', '<input class="input" id="cc-notes" placeholder="مثال: جرد نهاية الشهر بحضور أمين الصندوق">') +
+    '</div>' +
+    '<div class="tbl-wrap" style="margin-top:14px"><table class="tbl cc-tbl"><thead><tr>' +
+      '<th>الصندوق</th><th class="num" style="width:120px">الدفتري</th><th class="num" style="width:140px">النقدية الفعلية</th><th class="num" style="width:120px">الفرق</th><th style="width:150px">ملاحظات</th>' +
+    '</tr></thead><tbody id="cc-rows"></tbody>' +
+    '<tfoot><tr><td>الإجمالي</td><td class="num" id="cc-book">0.00</td><td class="num" id="cc-actual">0.00</td><td class="num" id="cc-diff">0.00</td><td></td></tr></tfoot>' +
+    '</table></div>' +
+    '<div class="alert info" style="margin-top:12px">' + icon('alert') +
+    '<div>سيب خانة «النقدية الفعلية» فاضية للصندوق اللي مش موجود في الخزنة دلوقتي — مش هيتحسب في الفرق.</div></div>';
+
+  const rowsHost = body.querySelector('#cc-rows');
+  balances.forEach(b => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td><b>' + esc(b.fund.name) + '</b></td>' +
+      '<td class="num" data-book="' + b.balance + '">' + U.fmtMoney(b.balance, false) + '</td>' +
+      '<td><input class="input num" data-actual inputmode="decimal" placeholder="—"></td>' +
+      '<td class="num" data-diffcell>—</td>' +
+      '<td><input class="input" data-note placeholder="ملاحظة"></td>';
+    rowsHost.appendChild(tr);
+    tr.querySelector('[data-actual]').oninput = recalc;
+  });
+
+  function recalc() {
+    let book = 0, actual = 0, diff = 0;
+    [...rowsHost.querySelectorAll('tr')].forEach(tr => {
+      const b = Number(tr.querySelector('[data-book]').dataset.book || 0);
+      book += b;
+      const raw = tr.querySelector('[data-actual]').value.trim();
+      const cell = tr.querySelector('[data-diffcell]');
+      if (raw === '') { cell.innerHTML = '<span class="muted">—</span>'; return; }
+      const a = U.toMinor(raw);
+      if (!isFinite(a)) { cell.innerHTML = '<span class="badge danger">رقم غير صحيح</span>'; return; }
+      actual += a;
+      const d = a - b;
+      diff += d;
+      cell.innerHTML = d === 0 ? '<span class="badge ok">0.00</span>' : (d > 0 ? '<span class="badge warn">' + ltrNum('+' + U.fmtMoney(d, false)) + '</span>' : '<span class="badge danger">' + ltrNum(U.fmtMoney(d, false)) + '</span>');
+    });
+    body.querySelector('#cc-book').textContent = U.fmtMoney(book, false);
+    body.querySelector('#cc-actual').textContent = U.fmtMoney(actual, false);
+    const dEl = body.querySelector('#cc-diff');
+    dEl.innerHTML = ltrNum(U.fmtMoney(diff, false));
+    dEl.className = 'num ' + (diff === 0 ? '' : (diff > 0 ? 'cc-plus' : 'cc-minus'));
+    return { book, actual, diff };
+  }
+
+  const footer = document.createElement('div');
+  footer.className = 'row'; footer.style.width = '100%';
+  footer.innerHTML = '<button class="btn primary" data-save>' + icon('check', 'ic-sm') + ' حفظ الجرد</button><button class="btn" data-close>إلغاء</button>';
+  const m = UI.modal({ title: 'جرد خزنة جديد', body: body, footer: footer, size: 'lg' });
+  footer.querySelector('[data-close]').onclick = () => m.close();
+  footer.querySelector('[data-save]').onclick = async () => {
+    const btn = footer.querySelector('[data-save]');
+    const lines = [...rowsHost.querySelectorAll('tr')].map(tr => {
+      const book = Number(tr.querySelector('[data-book]').dataset.book || 0);
+      return {
+        fund_id: (balances.find(b => tr.textContent.includes(b.fund.name)) || {}).fund ? null : null,
+        fund_name: tr.querySelector('b').textContent,
+        book_amount: book,
+        actual_amount: tr.querySelector('[data-actual]').value.trim(),
+        notes: tr.querySelector('[data-note]').value
+      };
+    });
+    // ربط كل سطر بمعرّف الصندوق الصحيح بالترتيب
+    lines.forEach((l, i) => { l.fund_id = balances[i] ? balances[i].fund.id : null; });
+    const anyCounted = lines.some(l => String(l.actual_amount).trim() !== '');
+    if (!anyCounted) return UI.toast('اكتب النقدية الفعلية لصندوق واحد على الأقل', 'err');
+    btn.disabled = true;
+    try {
+      const saved = await Svc.saveCashCount({
+        date: body.querySelector('#cc-date').value,
+        notes: body.querySelector('#cc-notes').value,
+        lines: lines
+      });
+      UI.toast('تم حفظ الجرد ' + saved.code);
+      m.close(); onDone();
+    } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
+  };
+  recalc();
+}
+
+V.cashCountDetail = async function (ctx) {
+  const data = await Q.loadCore();
+  const head = (data.cashCounts || []).find(c => c.id === ctx.params.id);
+  if (!head) { ctx.set(pageHead('الجرد غير موجود', '', '<a class="btn" href="#/counts">رجوع</a>')); return; }
+  const lines = (data.cashCountLines || []).filter(l => l.count_id === head.id).sort((a, b) => (a.position || 0) - (b.position || 0));
+  const diff = Number(head.total_diff || 0);
+
+  const html = '<div class="row no-print" style="margin-bottom:10px"><a href="#/counts" class="btn sm">' + icon('arrow', 'ic-sm') + ' كل عمليات الجرد</a></div>' +
+    pageHead('جرد ' + head.code, 'سجل جرد محفوظ بتاريخ ' + U.fmtDate(head.date),
+      '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>') +
+    '<div class="report-frame">' +
+      '<div class="rp-head"><div class="lg">' + icon('wallet', 'ic-lg') + '</div>' +
+        '<div><h2>' + esc(global.Settings.get('mosque_name')) + '</h2><div class="meta">محضر جرد خزنة — أرقام مجمّدة وقت الجرد</div></div>' +
+        '<div style="margin-inline-start:auto;text-align:left" class="small muted">رقم الجرد: ' + esc(head.code) + '<br>التاريخ: ' + U.fmtDate(head.date) + '</div></div>' +
+      '<div class="kv-grid" style="margin-bottom:16px">' +
+        '<div class="kv"><div class="k">الرصيد الدفتري</div><div class="v">' + U.fmtMoney(head.total_book) + '</div></div>' +
+        '<div class="kv"><div class="k">النقدية الفعلية</div><div class="v">' + U.fmtMoney(head.total_actual) + '</div></div>' +
+        '<div class="kv"><div class="k">الفرق</div><div class="v ' + (diff === 0 ? '' : (diff > 0 ? 'cc-plus' : 'cc-minus')) + '">' + U.fmtMoney(diff) + '</div></div>' +
+        '<div class="kv"><div class="k">اللي عمل الجرد</div><div class="v">' + esc(head.created_by_name || '—') + '</div></div>' +
+      '</div>' +
+      (diff !== 0 ? '<div class="alert ' + (diff > 0 ? 'warn' : 'danger') + '" style="margin-bottom:14px">' + icon('alert') +
+        '<div><b>' + (diff > 0 ? 'زيادة في الخزنة' : 'عجز في الخزنة') + ' بمقدار ' + ltrNum(U.fmtMoney(Math.abs(diff))) + '</b> — راجع البنود اللي فيها فرق تحت.</div></div>' : '') +
+      '<div class="rp-sec"><h4>بنود الجرد (' + U.fmtInt(lines.length) + ' صندوق)</h4>' +
+        '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصندوق</th><th class="num">الدفتري</th><th class="num">الفعلي</th><th class="num">الفرق</th><th>ملاحظات</th></tr></thead><tbody>' +
+        lines.map(l => '<tr><td><b>' + esc(l.fund_name) + '</b></td><td class="num">' + U.fmtMoney(l.book_amount, false) + '</td>' +
+          '<td class="num">' + (l.actual_amount === null || l.actual_amount === undefined ? '<span class="muted">لم يُجرد</span>' : U.fmtMoney(l.actual_amount, false)) + '</td>' +
+          '<td class="num">' + (l.actual_amount === null || l.actual_amount === undefined ? '<span class="muted">—</span>' : diffBadge(Number(l.diff || 0))) + '</td>' +
+          '<td class="small muted">' + esc(l.notes || '—') + '</td></tr>').join('') +
+        '</tbody><tfoot><tr><td>الإجمالي</td><td class="num">' + U.fmtMoney(head.total_book, false) + '</td><td class="num">' + U.fmtMoney(head.total_actual, false) + '</td><td class="num">' + U.fmtMoney(diff, false) + '</td><td></td></tr></tfoot></table></div></div>' +
+      (head.notes ? '<div class="small muted" style="margin:12px 0">ملاحظات: ' + esc(head.notes) + '</div>' : '') +
+      '<div class="rp-sign"><div>أمين الصندوق</div><div>المحاسب</div><div>مراجعة اللجنة</div></div>' +
+    '</div>';
+  ctx.set(html);
+  ctx.root.querySelector('[data-print]').onclick = () => window.print();
+};
 
 /* ------------------------------ تفاصيل صندوق ------------------------------ */
 const fundState = { from: '', to: '', month: '', year: '', tab: 'all' };
@@ -4533,6 +4756,8 @@ const ROUTES = [
   { path: 'donations', view: 'donations', title: 'التبرعات', section: 'donations', icon: 'donation' },
   { path: 'funds', view: 'funds', title: 'السندات والصناديق', section: 'funds', icon: 'funds' },
   { path: 'funds/:id', view: 'fundDetail', title: 'تفاصيل الصندوق', section: 'funds', icon: 'funds', hidden: true },
+  { path: 'counts', view: 'cashCount', title: 'جرد الخزنة', section: 'funds', icon: 'wallet' },
+  { path: 'counts/:id', view: 'cashCountDetail', title: 'محضر جرد', section: 'funds', icon: 'wallet', hidden: true },
   { path: 'itikaf', view: 'itikaf', title: 'الاعتكاف', section: 'itikaf', icon: 'itikaf' },
   { path: 'itikaf/m/:id', view: 'mutakifDetail', title: 'كشف معتكف', section: 'itikaf', icon: 'itikaf', hidden: true },
   { path: 'reports', view: 'reports', title: 'التقارير', section: 'reports', icon: 'reports' },
@@ -4817,7 +5042,7 @@ const App = {
           '<div style="min-width:0"><div class="sb-title">' + esc(mosque) + '</div><div class="sb-sub">نظام إدارة الحسابات</div></div></div>' +
         '<nav class="sb-nav">' +
           '<div class="sb-sec">الحسابات</div>' +
-          nav.filter(r => ['dashboard', 'donations', 'funds', 'itikaf', 'reports'].indexOf(r.path) >= 0).map(r =>
+          nav.filter(r => ['dashboard', 'donations', 'funds', 'counts', 'itikaf', 'reports'].indexOf(r.path) >= 0).map(r =>
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
           (nav.some(r => ['users', 'audit', 'settings'].indexOf(r.path) >= 0) ? '<div class="sb-sec">الإدارة</div>' : '') +
           nav.filter(r => ['users', 'audit', 'settings'].indexOf(r.path) >= 0).map(r =>
