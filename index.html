@@ -627,6 +627,20 @@ html.dark table.tbl tbody tr:hover{background:#221e19}
   html.dark .tab.on{background:var(--brand-l);border-color:var(--brand);color:var(--brand)}
   html.dark .tab.on.itikaf{background:var(--gold-l);border-color:var(--gold);color:var(--gold)}
 }
+/* ---------- تليفون: كل جدول يتحول كروت مقروءة، عمود لكل سطر ---------- */
+@media(max-width:640px){
+  table.tbl.tbl-cards{min-width:0;width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+  .tbl-cards thead{display:none}
+  .tbl-cards tbody tr{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+  .tbl-cards tbody td{display:flex;align-items:center;justify-content:space-between;gap:12px;border:0;padding:6px 0;white-space:normal;text-align:start;min-height:30px}
+  .tbl-cards tbody td::before{content:attr(data-label);color:var(--muted);font-size:11.5px;font-weight:700;flex:0 0 auto}
+  .tbl-cards tbody td[data-label=""]::before,.tbl-cards tbody td[data-label="إجراءات"]::before{content:none}
+  .tbl-cards tbody td.col-actions{justify-content:flex-end;border-top:1px solid var(--line-2);margin-top:4px;padding-top:9px}
+  .tbl-cards tbody td[colspan]{display:block}
+  .tbl-cards tbody td[colspan]::before{content:none}
+  .tbl-cards tbody td .tbl-actions{display:flex;gap:8px}
+  html.dark .tbl-cards tbody tr{background:#1c1916;border-color:var(--line)}
+}
 
 </style>
 </head>
@@ -2300,7 +2314,7 @@ function promptDialog(opts) {
 function table(opts) {
   const cols = opts.columns;
   const rows = opts.rows || [];
-  let html = '<div class="tbl-wrap"><table class="tbl">';
+  let html = '<div class="tbl-wrap"><table class="tbl tbl-cards">';
   html += '<thead><tr>';
   cols.forEach(c => {
     html += '<th class="' + (c.cls || '') + (c.sortable ? ' sortable' : '') + '"' +
@@ -2317,9 +2331,9 @@ function table(opts) {
     rows.forEach((r, i) => {
       html += '<tr data-id="' + esc(r.id || '') + '"' + (r.status === 'void' ? ' style="opacity:.62"' : '') + '>';
       cols.forEach(c => {
-        html += '<td class="' + (c.cls || '') + '">' + (c.render ? c.render(r, i) : esc(r[c.key])) + '</td>';
+        html += '<td class="' + (c.cls || '') + '" data-label="' + esc(c.label || '') + '">' + (c.render ? c.render(r, i) : esc(r[c.key])) + '</td>';
       });
-      if (opts.rowActions) html += '<td class="col-actions"><div class="tbl-actions">' + opts.rowActions(r) + '</div></td>';
+      if (opts.rowActions) html += '<td class="col-actions" data-label="إجراءات"><div class="tbl-actions">' + opts.rowActions(r) + '</div></td>';
       html += '</tr>';
     });
   }
