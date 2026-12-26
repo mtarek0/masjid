@@ -847,21 +847,25 @@ global.TABLES = TABLES;
 global.LocalAdapter = LocalAdapter;
 global.SupabaseAdapter = SupabaseAdapter;
 
+let _dataVer = 0;
 const DB = {
   adapter: null,
   remote: false,
   init(adapter) {
     this.adapter = adapter || new LocalAdapter();
     this.remote = !!this.adapter.remote;
+    _dataVer++;
     return this.adapter.ready();
   },
+  version() { return _dataVer; },
+  bump() { _dataVer++; },
   all(t) { return this.adapter.all(t); },
   get(t, id) { return this.adapter.get(t, id); },
-  insert(t, r) { return this.adapter.insert(t, r); },
-  update(t, id, p) { return this.adapter.update(t, id, p); },
-  remove(t, id) { return this.adapter.remove(t, id); },
+  insert(t, r) { return this.adapter.insert(t, r).then(x => { _dataVer++; return x; }); },
+  update(t, id, p) { return this.adapter.update(t, id, p).then(x => { _dataVer++; return x; }); },
+  remove(t, id) { return this.adapter.remove(t, id).then(x => { _dataVer++; return x; }); },
   exportAll() { return this.adapter.exportAll(); },
-  replaceAll(s) { return this.adapter.replaceAll(s); }
+  replaceAll(s) { return this.adapter.replaceAll(s).then(x => { _dataVer++; return x; }); }
 };
 global.DB = DB;
 
@@ -1661,10 +1665,21 @@ const Q = {
     if (to && String(row.date) > to) return false;
     return true;
   },
-  async loadCore() {
+  /* تحميل البيانات الأساسية مرة واحدة وبتخزين مؤقت: التنقل بين الشاشات مبقاش
+     بيعمل ١٢ طلب للسيرفر كل مرة. الكاش بيتمسح تلقائيًا مع أي كتابة في قاعدة البيانات. */
+  _core: null,
+  _coreVer: -1,
+  _coreAt: 0,
+  invalidate() { Q._core = null; Q._coreVer = -1; Q._coreAt = 0; },
+  async loadCore(force) {
+    const ver = DB.version();
+    const fresh = !force && Q._core && Q._coreVer === ver && (Date.now() - Q._coreAt) < 30000;
+    if (fresh) return Q._core;
     const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines'];
     const vals = await Promise.all(keys.map(k => DB.all(k)));
-    return { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9], cashCounts: vals[10], cashCountLines: vals[11] };
+    const data = { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9], cashCounts: vals[10], cashCountLines: vals[11] };
+    Q._core = data; Q._coreVer = DB.version(); Q._coreAt = Date.now();
+    return data;
   },
   fundBalances(data) {
     const donations = Q.posted(data.donations);
@@ -5313,17 +5328,12 @@ V.settings = async function (ctx) {
   const s = await Settings.load();
   const isAdmin = Session.isAdmin();
   const canEdit = Session.can('settings', 'edit');
+  const countKeys = ['users', 'funds', 'donations', 'fund_expenses', 'mutakifeen', 'mutakif_payments', 'itikaf_expenses', 'audit_log', 'fund_categories', 'itikaf_categories'];
+  const countVals = await Promise.all(countKeys.map(k => global.DB.all(k).then(r => r.length).catch(() => 0)));
   const counts = {
-    users: (await global.DB.all('users')).length,
-    funds: (await global.DB.all('funds')).length,
-    donations: (await global.DB.all('donations')).length,
-    fundExpenses: (await global.DB.all('fund_expenses')).length,
-    mutakifeen: (await global.DB.all('mutakifeen')).length,
-    payments: (await global.DB.all('mutakif_payments')).length,
-    itikafExpenses: (await global.DB.all('itikaf_expenses')).length,
-    audit: (await global.DB.all('audit_log')).length,
-    fundCats: (await global.DB.all('fund_categories')).length,
-    itikafCats: (await global.DB.all('itikaf_categories')).length
+    users: countVals[0], funds: countVals[1], donations: countVals[2], fundExpenses: countVals[3],
+    mutakifeen: countVals[4], payments: countVals[5], itikafExpenses: countVals[6], audit: countVals[7],
+    fundCats: countVals[8], itikafCats: countVals[9]
   };
   const demoOn = await global.Demo.hasAny();
   const adapterName = global.DB.adapter instanceof global.SupabaseAdapter ? 'Supabase (PostgreSQL)' : 'قاعدة بيانات محلية في المتصفح';
@@ -5448,8 +5458,9 @@ V.settings = async function (ctx) {
     setLive('theme_mode', b.dataset.mode);
   });
   const logoInput = root.querySelector('[data-logo-input]');
-  root.querySelector('[data-pick-logo]').onclick = () => logoInput.click();
-  logoInput.onchange = async () => {
+  const pickLogo = root.querySelector('[data-pick-logo]');
+  if (pickLogo) pickLogo.onclick = () => logoInput.click();
+  if (logoInput) logoInput.onchange = async () => {
     const f = logoInput.files[0];
     if (!f) return;
     try {
@@ -5458,11 +5469,13 @@ V.settings = async function (ctx) {
       UI.toast('تم تجهيز الشعار — اضغط «حفظ المظهر»');
     } catch (e) { UI.toast('تعذر قراءة الصورة', 'err'); }
   };
-  root.querySelector('[data-clear-logo]').onclick = () => {
+  const clearLogo = root.querySelector('[data-clear-logo]');
+  if (clearLogo) clearLogo.onclick = () => {
     pendingLogo = '';
     root.querySelector('#logo-preview').innerHTML = '<span class="small muted">لا يوجد</span>';
   };
-  root.querySelector('[data-save-theme]').onclick = async () => {
+  const saveTheme = root.querySelector('[data-save-theme]');
+  if (saveTheme) saveTheme.onclick = async () => {
     try {
       const modeOn = root.querySelector('[data-mode].on');
       const previewImg = root.querySelector('#logo-preview img');
@@ -5658,7 +5671,7 @@ const App = {
       global.Theme.apply();
       if (s) {
         const profile = await this._loadProfile(s.user && s.user.id);
-        if (profile && profile.active !== false) { Session.set(profile); this._saveSession(profile.id); return this.renderShell(); }
+        if (profile && profile.active !== false) { Session.set(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id); return this.renderShell(); }
         if (profile && profile.active === false) await global.SupabaseAuth.signOut(s);
       }
       return this.renderLogin();
@@ -5673,7 +5686,7 @@ const App = {
     if (savedId) {
       const users = await global.DB.all('users');
       const u = users.find(x => x.id === savedId && x.active !== false);
-      if (u) { Session.set(u); return this.renderShell(); }
+      if (u) { Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); return this.renderShell(); }
     }
     this.renderLogin();
   },
@@ -5721,7 +5734,7 @@ const App = {
       go.disabled = true;
       try {
         const u = await global.Bootstrap.runSetup({ mosque_name: mosque, admin_name: admin, username: user, password: pass });
-        Session.set(u); this._saveSession(u.id);
+        Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
         UI.toast('تم إنشاء النظام بنجاح');
         this.renderShell();
       } catch (e) { UI.toast(e.message, 'err'); go.disabled = false; }
@@ -5765,13 +5778,13 @@ const App = {
             await global.SupabaseAuth.signOut(s);
             throw new Error('هذا الحساب موقوف. راجع المدير الرئيسي.');
           }
-          Session.set(profile); this._saveSession(profile.id);
+          Session.set(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id);
           await Settings.load();
           UI.toast('أهلاً ' + profile.name);
           this.renderShell();
         } else {
           const u = await Svc.login(user.value, pass.value);
-          Session.set(u); this._saveSession(u.id);
+          Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
           this.renderShell();
         }
       } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
@@ -5931,7 +5944,7 @@ const App = {
       '</div></div>';
     app.querySelector('[data-logout]').onclick = async () => {
       if (this.remote) { await global.SupabaseAuth.signOut(global.SupabaseAuth.session()); }
-      Session.clear(); this._clearSession(); this.renderLogin();
+      Session.clear(); this._clearSession(); if (global.Q && Q.invalidate) Q.invalidate(); this.renderLogin();
     };
     const acctBtn = app.querySelector('[data-account]');
     if (acctBtn) acctBtn.onclick = () => { document.body.classList.remove('sb-open'); location.hash = '#/account'; };
@@ -5995,6 +6008,8 @@ const App = {
       await view(ctx);
     } catch (e) {
       console.error(e);
+      // عرض قديم انتهى بعد ما المستخدم انتقل لصفحة تانية: متكتبش فوق الصفحة الجديدة
+      if (seq !== App._routeSeq) return;
       root.innerHTML = '<div class="card"><div class="card-b"><div class="alert danger">' + icon('alert') + '<div>حدث خطأ في تحميل الصفحة: ' + esc(e.message) + '</div></div></div></div>';
     }
   },
