@@ -1342,6 +1342,18 @@ const Svc = {
     await Audit.log('create', table, saved.id, null, { name });
     return saved;
   },
+  async deleteCategory(kind, id) {
+    const isItikaf = kind === ACCOUNT_ITIKAF;
+    const table = isItikaf ? 'itikaf_categories' : 'fund_categories';
+    const useTable = isItikaf ? 'itikaf_expenses' : 'fund_expenses';
+    const before = await DB.get(table, id);
+    if (!before) throw new Error('التصنيف غير موجود');
+    const used = (await DB.all(useTable)).filter(r => r.category_id === id).length;
+    if (used) throw new Error('التصنيف ده مستخدم في ' + used + ' عملية — مينفعش يتمسح. أوقفه (أرشفة) بدل المسح.');
+    await DB.remove(table, id);
+    await Audit.log('delete', table, id, before, null, 'حذف تصنيف غير مستخدم');
+    return true;
+  },
   async updateCategory(kind, id, patch) {
     const table = kind === ACCOUNT_ITIKAF ? 'itikaf_categories' : 'fund_categories';
     const before = await DB.get(table, id);
@@ -2775,6 +2787,7 @@ V.donations = async function (ctx) {
     { key: 'amount', label: 'المبلغ', cls: 'num', sortable: true, render: r => '<b>' + U.fmtMoney(r.amount) + '</b>' },
     { key: 'notes', label: 'ملاحظات', render: r => '<span class="small muted">' + esc(r.notes || '—') + '</span>' },
     { key: 'user', label: 'المستخدم', cls: 'nowrap', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' },
+    { key: 'created', label: 'وقت التسجيل', cls: 'nowrap', render: r => '<span class="small muted" dir="ltr">' + esc(U.fmtDateTime(r.created_at)) + '</span>' },
     { key: 'status', label: 'الحالة', cls: 'nowrap', render: r => r.status === 'void' ? '<span class="badge void">ملغاة</span><div class="small muted">' + esc(r.void_reason || '') + '</div>' : '<span class="badge ok">مسجلة</span>' }
   ];
 
@@ -3154,6 +3167,7 @@ function categoriesDialog(data, onDone) {
         '<span class="row" style="gap:4px">' +
         '<button class="btn icon sm" data-rename="' + c.id + '" data-kind="' + kind + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>' +
         '<button class="btn icon sm" data-arch="' + c.id + '" data-kind="' + kind + '" title="' + (c.archived ? 'استعادة' : 'أرشفة') + '">' + icon(c.archived ? 'refresh' : 'archive', 'ic-sm') + '</button>' +
+        '<button class="btn icon sm danger" data-delcat="' + c.id + '" data-kind="' + kind + '" title="حذف">' + icon('trash', 'ic-sm') + '</button>' +
         '</span></div>').join('') +
       '</div>' +
       '<div class="row" style="margin-top:8px"><input class="input" data-new="' + kind + '" placeholder="تصنيف جديد" style="flex:1"><button class="btn sm primary" data-addcat="' + kind + '">إضافة</button></div>' +
@@ -3173,6 +3187,15 @@ function categoriesDialog(data, onDone) {
     const name = await UI.promptDialog({ title: 'تعديل التصنيف', label: 'الاسم الجديد', ok: 'حفظ' });
     if (!name) return;
     try { await Svc.updateCategory(kind, b.dataset.rename, { name }); UI.toast('تم التعديل'); refresh(); } catch (e) { UI.toast(e.message, 'err'); }
+  });
+  body.querySelectorAll('[data-delcat]').forEach(b => b.onclick = async () => {
+    const kind = b.dataset.kind;
+    const rows = kind === 'itikaf' ? data.itikafCats : data.fundCats;
+    const c = rows.find(x => x.id === b.dataset.delcat);
+    if (!c) return;
+    const ok = await UI.confirmDialog({ title: 'حذف تصنيف', message: 'هيتحذف «' + c.name + '» نهائيًا. لو مستخدم في أي عملية مش هيتحذف.', yes: 'حذف', danger: true });
+    if (!ok) return;
+    try { await Svc.deleteCategory(kind, c.id); UI.toast('تم حذف التصنيف'); refresh(); } catch (e) { UI.toast(e.message, 'err'); }
   });
   body.querySelectorAll('[data-arch]').forEach(b => b.onclick = async () => {
     const kind = b.dataset.kind;
@@ -3380,10 +3403,10 @@ V.fundDetail = async function (ctx) {
   const canExport = Session.can('funds', 'export');
 
   const donRows = U.sortBy(donations, d => d.date, 'desc').map(d => ({
-    id: d.id, code: d.code, date: d.date, party: d.donor, type: 'تبرع', amount: d.amount, notes: d.notes, user: d.created_by_name, status: d.status
+    id: d.id, code: d.code, date: d.date, party: d.donor, type: 'تبرع', amount: d.amount, notes: d.notes, user: d.created_by_name, status: d.status, created_at: d.created_at
   }));
   const expRows = U.sortBy(expenses, d => d.date, 'desc').map(d => ({
-    id: d.id, code: d.code, date: d.date, party: d.description, type: 'مصروف', category: catMap.get(d.category_id) || d.category_name, amount: d.amount, notes: d.notes, user: d.created_by_name, status: d.status
+    id: d.id, code: d.code, date: d.date, party: d.description, type: 'مصروف', category: catMap.get(d.category_id) || d.category_name, amount: d.amount, notes: d.notes, user: d.created_by_name, status: d.status, created_at: d.created_at
   }));
   let ops = donRows.concat(expRows);
   if (st.tab === 'donations') ops = donRows;
@@ -3397,7 +3420,8 @@ V.fundDetail = async function (ctx) {
     { key: 'party', label: 'البيان / المتبرع', render: r => esc(r.party) },
     { key: 'category', label: 'التصنيف', render: r => '<span class="small muted">' + esc(r.category || '—') + '</span>' },
     { key: 'amount', label: 'المبلغ', cls: 'num', render: r => '<b style="color:' + (r.type === 'تبرع' ? 'var(--brand-d)' : 'var(--danger)') + '">' + U.fmtMoney(r.type === 'تبرع' ? r.amount : -r.amount) + '</b>' },
-    { key: 'user', label: 'المستخدم', cls: 'nowrap', render: r => '<span class="small">' + esc(r.user || '—') + '</span>' }
+    { key: 'user', label: 'المستخدم', cls: 'nowrap', render: r => '<span class="small">' + esc(r.user || '—') + '</span>' },
+    { key: 'created', label: 'وقت التسجيل', cls: 'nowrap', render: r => '<span class="small muted" dir="ltr">' + esc(U.fmtDateTime(r.created_at)) + '</span>' }
   ];
 
   const html = '<div class="row no-print" style="margin-bottom:10px"><a href="#/funds" class="btn sm">' + icon('arrow', 'ic-sm') + ' كل الصناديق</a></div>' +
@@ -3604,6 +3628,7 @@ V.itikaf = async function (ctx) {
           { key: 'cat', label: 'تصنيف المصروف', render: r => '<span class="badge itikaf">' + esc(catMap.get(r.category_id) || r.category_name || '—') + '</span>' },
           { key: 'amount', label: 'المبلغ', cls: 'num', render: r => '<b>' + U.fmtMoney(r.amount) + '</b>' },
           { key: 'user', label: 'المستخدم', cls: 'nowrap', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' },
+          { key: 'created', label: 'وقت التسجيل', cls: 'nowrap', render: r => '<span class="small muted" dir="ltr">' + esc(U.fmtDateTime(r.created_at)) + '</span>' },
           { key: 'status', label: 'الحالة', render: r => r.status === 'void' ? '<span class="badge void">ملغاة</span><div class="small muted">' + esc(r.void_reason || '') + '</div>' : '<span class="badge ok">مسجلة</span>' }
         ],
         rows: rows, emptyText: 'لا توجد مصروفات اعتكاف في هذه الفترة', emptyIcon: 'itikaf',
@@ -3783,7 +3808,6 @@ function itikafExpenseForm(rec, data, onDone) {
     UI.field('تاريخ المصروف', '<input type="date" class="input" id="i-date" value="' + esc(rec ? rec.date : U.today()) + '">', { req: true }) +
     UI.field('المبلغ المدفوع (ج.م)', '<input class="input num" id="i-amount" inputmode="decimal" value="' + (rec ? U.toMajor(rec.amount).toFixed(2) : '') + '">', { req: true }) +
     UI.field('تصنيف المصروف', UI.selectHtml('i-cat', [{ value: '', label: '— اختر التصنيف —' }].concat(cats.map(c => ({ value: c.id, label: c.name }))), rec ? rec.category_id : ''), { req: true }) +
-    UI.field('التاريخ الهجري/ملاحظة قصيرة', '<input class="input" id="i-notes-short" placeholder="اختياري" value="">') +
     UI.field('البيان أو وصف المصروف', '<input class="input" id="i-desc" value="' + esc(rec ? rec.description : '') + '" placeholder="مثال: وجبات إفطار المعتكفين">', { req: true, full: true }) +
     UI.field('ملاحظات', '<textarea class="input" id="i-notes" rows="2">' + esc(rec ? rec.notes : '') + '</textarea>', { full: true }) +
     '</div>' +
@@ -3796,7 +3820,7 @@ function itikafExpenseForm(rec, data, onDone) {
     const payload = {
       date: body.querySelector('#i-date').value, amount: body.querySelector('#i-amount').value,
       category_id: body.querySelector('#i-cat').value, description: body.querySelector('#i-desc').value,
-      notes: [body.querySelector('#i-notes-short').value, body.querySelector('#i-notes').value].filter(Boolean).join(' — ')
+      notes: body.querySelector('#i-notes').value
     };
     try {
       if (rec) await Svc.updateItikafExpense(rec.id, payload); else await Svc.createItikafExpense(payload);
@@ -4115,7 +4139,8 @@ V.mutakifDetail = async function (ctx) {
           { key: 'date', label: 'تاريخ الدفع', render: r => U.fmtDate(r.date) },
           { key: 'amount', label: 'المبلغ', cls: 'num', render: r => '<b>' + U.fmtMoney(r.amount) + '</b>' },
           { key: 'notes', label: 'ملاحظات', render: r => '<span class="small muted">' + esc(r.notes || '—') + '</span>' },
-          { key: 'user', label: 'المستخدم', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' }
+          { key: 'user', label: 'المستخدم', render: r => '<span class="small">' + esc(r.created_by_name || '—') + '</span>' },
+          { key: 'created', label: 'وقت التسجيل', cls: 'nowrap', render: r => '<span class="small muted" dir="ltr">' + esc(U.fmtDateTime(r.created_at)) + '</span>' }
         ],
         rows: payments, emptyText: 'لا توجد دفعات مسجلة لهذا المعتكف', emptyIcon: 'coins',
         rowActions: (r) => '<button class="btn icon sm" data-rcpay="' + r.id + '" title="طباعة السند">' + icon('receipt', 'ic-sm') + '</button>' +
@@ -4242,7 +4267,8 @@ function openReceipt(r) {
       (voided ? '<div class="rc-void">ملغاة — الرقم محفوظ ولا يُعاد استخدامه</div>' : '') +
       '<div class="rc-code"><span>رقم السند</span><b dir="ltr">' + esc(r.code || '—') + '</b></div>' +
       '<table class="rc-tbl">' +
-        '<tr><th>التاريخ</th><td>' + U.fmtDate(r.date) + '</td></tr>' +
+        '<tr><th>تاريخ العملية</th><td>' + U.fmtDate(r.date) + '</td></tr>' +
+        (r.createdAt ? '<tr><th>وقت التسجيل</th><td dir="ltr" style="text-align:right">' + esc(U.fmtDateTime(r.createdAt)) + '</td></tr>' : '') +
         '<tr><th>' + esc(k.partyLabel) + '</th><td>' + esc(r.party || '—') + '</td></tr>' +
         (r.place ? '<tr><th>' + esc(r.placeLabel || 'الصندوق') + '</th><td>' + esc(r.place) + '</td></tr>' : '') +
         '<tr><th>المبلغ</th><td class="rc-amount" dir="ltr">' + U.fmtMoney(r.amount) + '</td></tr>' +
@@ -4270,16 +4296,16 @@ global.openReceipt = openReceipt;
 
 /* سند من صف تبرع */
 global.receiptForDonation = function (d, fundName) {
-  return openReceipt({ kind: 'donation', code: d.code, date: d.date, amount: d.amount, party: d.donor, place: fundName || '—', placeLabel: 'الصندوق المستفيد', notes: d.notes, status: d.status, user: d.created_by_name });
+  return openReceipt({ kind: 'donation', code: d.code, date: d.date, amount: d.amount, party: d.donor, place: fundName || '—', placeLabel: 'الصندوق المستفيد', notes: d.notes, status: d.status, user: d.created_by_name, createdAt: d.created_at });
 };
 global.receiptForFundExpense = function (e, fundName, catName) {
-  return openReceipt({ kind: 'fund_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: (fundName || '') + (catName ? ' · ' + catName : ''), placeLabel: 'الصندوق / التصنيف', notes: e.notes, status: e.status, user: e.created_by_name });
+  return openReceipt({ kind: 'fund_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: (fundName || '') + (catName ? ' · ' + catName : ''), placeLabel: 'الصندوق / التصنيف', notes: e.notes, status: e.status, user: e.created_by_name, createdAt: e.created_at });
 };
 global.receiptForItikafExpense = function (e, catName) {
-  return openReceipt({ kind: 'itikaf_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: catName || 'حساب الاعتكاف', placeLabel: 'التصنيف', notes: e.notes, status: e.status, user: e.created_by_name });
+  return openReceipt({ kind: 'itikaf_expense', code: e.code, date: e.date, amount: e.amount, party: e.description, place: catName || 'حساب الاعتكاف', placeLabel: 'التصنيف', notes: e.notes, status: e.status, user: e.created_by_name, createdAt: e.created_at });
 };
 global.receiptForPayment = function (p, mutakifName) {
-  return openReceipt({ kind: 'mutakif_payment', code: p.code, date: p.date, amount: p.amount, party: mutakifName || '', place: 'حساب الاعتكاف', placeLabel: 'الحساب', notes: p.notes, status: p.status, user: p.created_by_name });
+  return openReceipt({ kind: 'mutakif_payment', code: p.code, date: p.date, amount: p.amount, party: mutakifName || '', place: 'حساب الاعتكاف', placeLabel: 'الحساب', notes: p.notes, status: p.status, user: p.created_by_name, createdAt: p.created_at });
 };
 
 /* ---------------------- البحث برقم العملية ---------------------- */
@@ -4332,6 +4358,7 @@ V.find = async function (ctx) {
         { key: 'party', label: 'الاسم / البيان', render: r => esc(r.party || '—') },
         { key: 'place', label: 'الصندوق / الحساب', render: r => '<span class="small">' + esc(r.place || '—') + '</span>' },
         { key: 'amount', label: 'المبلغ', cls: 'num', render: r => '<b>' + U.fmtMoney(r.amount) + '</b>' },
+        { key: 'created', label: 'وقت التسجيل', cls: 'nowrap', render: r => '<span class="small muted" dir="ltr">' + esc(U.fmtDateTime(r.row.created_at)) + '</span>' },
         { key: 'status', label: 'الحالة', cls: 'nowrap', render: r => r.status === 'void' ? '<span class="badge void">ملغاة</span>' : '<span class="badge ok">مسجلة</span>' }
       ],
       rows: rows, emptyText: 'مفيش نتيجة مطابقة', emptyHint: 'جرّب رقمًا أقصر أو اسمًا', emptyIcon: 'search',
@@ -4595,6 +4622,14 @@ const TABLE_LABEL = {
 
 function pounds(minor) { return Number(minor || 0) / 100; }
 function dt(v) { return v ? String(v).slice(0, 10) : ''; }
+/* وقت التسجيل الفعلي (تاريخ + ساعة) — منفصل عن تاريخ العملية اللي بيختاره المستخدم */
+function stamp(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return String(v).replace('T', ' ').slice(0, 16);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
 function yes(b) { return b ? 'نعم' : 'لا'; }
 
 function buildSheets(data, extras) {
@@ -4609,11 +4644,11 @@ function buildSheets(data, extras) {
 
   sheets.push({
     name: 'التبرعات',
-    header: ['رقم العملية', 'التاريخ', 'المتبرع', 'الصندوق المستفيد', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'ألغاها', 'سجلها', 'تاريخ التسجيل'],
-    widths: [18, 12, 26, 22, 14, 30, 10, 24, 16, 16, 18],
+    header: ['رقم العملية', 'تاريخ العملية', 'وقت التسجيل', 'المتبرع', 'الصندوق المستفيد', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'ألغاها', 'سجلها'],
+    widths: [18, 12, 18, 26, 22, 14, 30, 10, 24, 16, 16],
     rows: U.sortBy(data.donations || [], d => String(d.date), 'desc').map(d => [
-      d.code, dt(d.date), d.donor, fundMap.get(d.fund_id) || '', pounds(d.amount), d.notes || '',
-      STATUS[d.status] || d.status || '', d.void_reason || '', d.voided_by_name || '', d.created_by_name || '', dt(d.created_at)
+      d.code, dt(d.date), stamp(d.created_at), d.donor, fundMap.get(d.fund_id) || '', pounds(d.amount), d.notes || '',
+      STATUS[d.status] || d.status || '', d.void_reason || '', d.voided_by_name || '', d.created_by_name || ''
     ])
   });
 
@@ -4630,10 +4665,10 @@ function buildSheets(data, extras) {
 
   sheets.push({
     name: 'مصروفات الصناديق',
-    header: ['رقم العملية', 'التاريخ', 'الصندوق', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
-    widths: [18, 12, 22, 18, 30, 14, 26, 10, 24, 16],
+    header: ['رقم العملية', 'تاريخ العملية', 'وقت التسجيل', 'الصندوق', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 18, 22, 18, 30, 14, 26, 10, 24, 16],
     rows: U.sortBy(data.fund_expenses || [], d => String(d.date), 'desc').map(e => [
-      e.code, dt(e.date), fundMap.get(e.fund_id) || '', fundCatMap.get(e.category_id) || e.category_name || '',
+      e.code, dt(e.date), stamp(e.created_at), fundMap.get(e.fund_id) || '', fundCatMap.get(e.category_id) || e.category_name || '',
       e.description, pounds(e.amount), e.notes || '', STATUS[e.status] || e.status || '', e.void_reason || '', e.created_by_name || ''
     ])
   });
@@ -4661,20 +4696,20 @@ function buildSheets(data, extras) {
 
   sheets.push({
     name: 'دفعات المعتكفين',
-    header: ['رقم الإيصال', 'التاريخ', 'المعتكف', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
-    widths: [18, 12, 26, 14, 26, 10, 24, 16],
+    header: ['رقم الإيصال', 'تاريخ العملية', 'وقت التسجيل', 'المعتكف', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 18, 26, 14, 26, 10, 24, 16],
     rows: U.sortBy(data.mutakif_payments || [], p => String(p.date), 'desc').map(p => [
-      p.code, dt(p.date), mkMap.get(p.mutakif_id) || '', pounds(p.amount), p.notes || '',
+      p.code, dt(p.date), stamp(p.created_at), mkMap.get(p.mutakif_id) || '', pounds(p.amount), p.notes || '',
       STATUS[p.status] || p.status || '', p.void_reason || '', p.created_by_name || ''
     ])
   });
 
   sheets.push({
     name: 'مصروفات الاعتكاف',
-    header: ['رقم العملية', 'التاريخ', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
-    widths: [18, 12, 18, 30, 14, 26, 10, 24, 16],
+    header: ['رقم العملية', 'تاريخ العملية', 'وقت التسجيل', 'التصنيف', 'البيان', 'المبلغ (جنيه)', 'ملاحظات', 'الحالة', 'سبب الإلغاء', 'سجلها'],
+    widths: [18, 12, 18, 18, 30, 14, 26, 10, 24, 16],
     rows: U.sortBy(data.itikaf_expenses || [], e => String(e.date), 'desc').map(e => [
-      e.code, dt(e.date), ikaCatMap.get(e.category_id) || e.category_name || '', e.description,
+      e.code, dt(e.date), stamp(e.created_at), ikaCatMap.get(e.category_id) || e.category_name || '', e.description,
       pounds(e.amount), e.notes || '', STATUS[e.status] || e.status || '', e.void_reason || '', e.created_by_name || ''
     ])
   });
