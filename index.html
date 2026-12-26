@@ -714,6 +714,34 @@ const SupabaseAuth = {
     try { await this._post('logout', {}, s && s.access_token); } catch (e) { }
     this.save(null);
   },
+  async requestReset(email) {
+    const res = await fetch(this.cfg.url.replace(/\/$/, '') + '/auth/v1/recover', {
+      method: 'POST',
+      headers: { 'apikey': this.cfg.anonKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: String(email || '').trim(),
+        redirect_to: global.location.origin + global.location.pathname
+      })
+    });
+    if (res.status >= 500) throw new Error('تعذر إرسال رابط الاسترجاع الآن — جرّب بعد قليل');
+    return true;
+  },
+  async setPasswordWithToken(accessToken, newPassword) {
+    const res = await fetch(this.cfg.url.replace(/\/$/, '') + '/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'apikey': this.cfg.anonKey, 'Authorization': 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: newPassword })
+    });
+    const txt = await res.text();
+    let d = {}; try { d = txt ? JSON.parse(txt) : {}; } catch (e) { }
+    if (!res.ok) {
+      const raw = String(d.error_description || d.msg || d.message || '');
+      if (/expired|invalid|not found/i.test(raw)) throw new Error('الرابط منتهي أو غير صالح — اطلب رابطًا جديدًا');
+      if (/weak|password/i.test(raw)) throw new Error('كلمة المرور ضعيفة — ٨ أحرف على الأقل بحروف وأرقام');
+      throw new Error(raw || 'تعذر تعيين كلمة المرور');
+    }
+    return true;
+  },
   async validSession() {
     let s = this.session();
     if (!s) return null;
@@ -1023,6 +1051,50 @@ const Svc = {
       { name: before.name, role: before.role, active: before.active, permissions: before.permissions },
       { name: saved.name, role: saved.role, active: saved.active, permissions: saved.permissions });
     return saved;
+  },
+  async requestPasswordReset(email) {
+    const mail = String(email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw new Error('البريد الإلكتروني غير صحيح');
+    if (!DB.remote) throw new Error('استرجاع كلمة المرور بالبريد متاح في النسخة السحابية فقط — استخدم كود الاسترجاع');
+    await SupabaseAuth.requestReset(mail);
+    return true;
+  },
+  async setRecoveryCode(code) {
+    const me = Session.user;
+    if (!me) throw new Error('يجب تسجيل الدخول أولًا');
+    const c = String(code || '').trim();
+    if (c.length < 10) throw new Error('كود الاسترجاع قصير جدًا');
+    if (DB.remote) {
+      await DB.adapter.rpc('app_set_recovery_code', { p_code: c });
+    } else {
+      const h = await Crypto.hash(c);
+      await DB.update('users', me.id, { recovery_salt: h.salt, recovery_hash: h.hash });
+    }
+    await Audit.log('update', 'users', me.id, null, { recovery_code: true }, 'توليد كود استرجاع');
+    return true;
+  },
+  async recoverWithCode(email, code, newPassword) {
+    const mail = String(email || '').trim().toLowerCase();
+    const c = String(code || '').trim();
+    const nw = String(newPassword || '');
+    if (DB.remote && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw new Error('البريد الإلكتروني غير صحيح');
+    if (!mail) throw new Error('اكتب البريد الإلكتروني أو اسم الدخول');
+    if (!c) throw new Error('اكتب كود الاسترجاع');
+    if (nw.length < 8) throw new Error('كلمة المرور الجديدة ٨ أحرف على الأقل');
+    if (!/[A-Za-z]/.test(nw) || !/[0-9]/.test(nw)) throw new Error('كلمة المرور يجب أن تحتوي حروفًا وأرقامًا');
+    if (DB.remote) {
+      await DB.adapter.rpc('app_recover_with_code', { p_email: mail, p_code: c, p_new: nw });
+      return true;
+    }
+    const users = await DB.all('users');
+    const u = users.find(x => (x.email || '').toLowerCase() === mail || (x.username || '').toLowerCase() === mail);
+    if (!u || !u.recovery_hash) throw new Error('البريد الإلكتروني أو كود الاسترجاع غير صحيح');
+    const ok = await Crypto.verify(c, u.recovery_salt, u.recovery_hash);
+    if (!ok) throw new Error('البريد الإلكتروني أو كود الاسترجاع غير صحيح');
+    const h = await Crypto.hash(nw);
+    await DB.update('users', u.id, { salt: h.salt, password_hash: h.hash, recovery_salt: null, recovery_hash: null });
+    await Audit.log('update', 'users', u.id, null, { recovered: true }, 'استرجاع كلمة المرور بكود');
+    return true;
   },
   async changePassword(currentPassword, newPassword) {
     const me = Session.user;
@@ -3292,6 +3364,11 @@ V.account = async function (ctx) {
           ? 'يتم التحقق من كلمة المرور الحالية على السيرفر قبل التغيير. تبقى جلستك مفتوحة بعد التغيير.'
           : 'يتم التحقق من كلمة المرور الحالية على هذا الجهاز قبل التغيير.') + '</div>' +
       '</div></div>' +
+      '<div class="card" style="grid-column:1 / -1"><div class="card-h"><h3>كود الاسترجاع</h3><span class="hint">لو نسيت كلمة المرور</span></div><div class="card-b">' +
+        '<div class="small muted" style="margin-bottom:10px">اعمل كود استرجاع واحفظه في مكان آمن. لو نسيت كلمة المرور، تقدر تدخل من شاشة الدخول بـ «الدخول بكود استرجاع» من غير ما تحتاج بريد. الكود يظهر مرة واحدة فقط ويُستخدم مرة واحدة.</div>' +
+        '<div class="row"><button class="btn primary" id="rc-gen">' + icon('lock', 'ic-sm') + ' توليد كود استرجاع جديد</button>' +
+        '<span class="small muted" id="rc-state">' + (u.recovery_code_hash || u.recovery_hash ? 'يوجد كود مفعّل لحسابك' : 'لا يوجد كود استرجاع بعد') + '</span></div>' +
+      '</div></div>' +
     '</div>';
   ctx.set(html);
 
@@ -3314,6 +3391,33 @@ V.account = async function (ctx) {
   };
   btn.onclick = submit;
   [cur, nw, nw2].forEach(el => el.onkeydown = (e) => { if (e.key === 'Enter') submit(); });
+
+  const genBtn = root.querySelector('#rc-gen');
+  if (genBtn) genBtn.onclick = async () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const rnd = n => { const a = new Uint32Array(n); (global.crypto || window.crypto).getRandomValues(a); return a; };
+    const a = rnd(12);
+    let raw = '';
+    for (let i = 0; i < 12; i++) raw += chars[a[i] % chars.length];
+    const code = raw.slice(0, 4) + '-' + raw.slice(4, 8) + '-' + raw.slice(8, 12);
+    genBtn.disabled = true;
+    try {
+      await Svc.setRecoveryCode(code);
+      const st = root.querySelector('#rc-state');
+      if (st) st.textContent = 'يوجد كود مفعّل لحسابك';
+      const box = document.createElement('div');
+      box.innerHTML = '<div class="alert ok">' + icon('check') + '<div>احفظ الكود ده الآن — مش هيظهر تاني:</div></div>' +
+        '<div class="mono" style="font-size:22px;letter-spacing:2px;text-align:center;padding:14px;border:1px dashed var(--line);border-radius:10px;direction:ltr">' + code + '</div>' +
+        '<div class="small muted" style="margin-top:10px">يُستخدم مرة واحدة من شاشة الدخول: «الدخول بكود استرجاع».</div>';
+      const footer = document.createElement('div');
+      footer.className = 'row'; footer.style.width = '100%';
+      footer.innerHTML = '<button class="btn primary" data-copy>نسخ الكود</button><button class="btn" data-ok>حفظته</button>';
+      const m2 = UI.modal({ title: 'كود الاسترجاع', body: box, footer: footer });
+      footer.querySelector('[data-copy]').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(code); UI.toast('تم نسخ الكود'); };
+      footer.querySelector('[data-ok]').onclick = () => m2.close();
+    } catch (e) { UI.toast(e.message, 'err'); }
+    finally { genBtn.disabled = false; }
+  };
 };
 
 /* =========================================================================
@@ -3629,6 +3733,16 @@ const App = {
   async boot() {
     const cfg = (global.APP_CONFIG && global.APP_CONFIG.supabase) || null;
     if (cfg && cfg.url && cfg.anonKey) {
+      const rp = this._recoveryParams();
+      if (rp) {
+        this.remote = true;
+        global.SupabaseAuth.init(cfg);
+        await global.DB.init(new global.SupabaseAdapter({ url: cfg.url, anonKey: cfg.anonKey, session: null }));
+        try { await Settings.load(); global.Theme.apply(); } catch (e) { }
+        return this.renderRecovery(rp);
+      }
+    }
+    if (cfg && cfg.url && cfg.anonKey) {
       this.remote = true;
       global.SupabaseAuth.init(cfg);
       const s = await global.SupabaseAuth.validSession();
@@ -3721,7 +3835,11 @@ const App = {
       UI.field('كلمة المرور', '<input type="password" class="input" id="l-pass" autocomplete="current-password" placeholder="كلمة المرور">') +
       '</div>' +
       '<button class="btn primary wide" style="margin-top:16px" data-login>دخول</button>' +
-      (this.remote ? '<div class="alert info" style="margin-top:14px">' + icon('lock') + '<div>الدخول بحساب Supabase الخاص بالمسجد. لو نسيت كلمة المرور راجع المدير الرئيسي لإعادة تعيينها.</div></div>' : '') +
+      '<div class="row" style="justify-content:center;gap:6px;margin-top:12px">' +
+        '<button class="btn sm" data-forgot>نسيت كلمة المرور؟</button>' +
+        '<button class="btn sm" data-recover>الدخول بكود استرجاع</button>' +
+      '</div>' +
+      (this.remote ? '<div class="alert info" style="margin-top:14px">' + icon('lock') + '<div>لو نسيت كلمة المرور: اطلب رابط إعادة تعيين على بريدك، أو استخدم كود الاسترجاع اللي عملته من صفحة «حسابي».</div></div>' : '') +
       '<div class="login-foot">حسابان ماليان مستقلان: السندات والصناديق · الاعتكاف<br>الدخول مسموح للمستخدمين المصرح لهم فقط</div>' +
       '</div></div>';
     const user = app.querySelector('#l-user'), pass = app.querySelector('#l-pass'), btn = app.querySelector('[data-login]');
@@ -3752,9 +3870,123 @@ const App = {
       } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
     };
     btn.onclick = submit;
+    const forgot = app.querySelector('[data-forgot]');
+    if (forgot) forgot.onclick = () => this.forgotDialog(user.value);
+    const rec = app.querySelector('[data-recover]');
+    if (rec) rec.onclick = () => this.recoverDialog(user.value);
     pass.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
     user.onkeydown = (e) => { if (e.key === 'Enter') pass.focus(); };
     setTimeout(() => user.focus(), 50);
+  },
+
+  /* --------------------- نسيت كلمة المرور / كود الاسترجاع --------------------- */
+  forgotDialog(prefill) {
+    const body = document.createElement('div');
+    body.innerHTML = '<div class="alert info">' + icon('lock') +
+      '<div>اكتب بريدك المسجل وسنرسل رابط إعادة تعيين كلمة المرور. لو البريد غير مسجل لن يصل شيء.</div></div>' +
+      UI.field('البريد الإلكتروني', '<input class="input" id="f-mail" type="email" dir="ltr" autocomplete="username" value="' + esc(prefill || '') + '" placeholder="name@example.com">', { req: true });
+    const footer = document.createElement('div');
+    footer.className = 'row'; footer.style.width = '100%';
+    footer.innerHTML = '<button class="btn primary" data-send>إرسال رابط الاسترجاع</button><button class="btn" data-close>إلغاء</button>';
+    const m = UI.modal({ title: 'نسيت كلمة المرور', body: body, footer: footer });
+    footer.querySelector('[data-close]').onclick = () => m.close();
+    footer.querySelector('[data-send]').onclick = async () => {
+      const mail = body.querySelector('#f-mail').value;
+      const b = footer.querySelector('[data-send]');
+      b.disabled = true;
+      try {
+        await Svc.requestPasswordReset(mail);
+        body.innerHTML = '<div class="alert ok">' + icon('check') +
+          '<div><b>لو البريد ده مسجل عندنا، هيوصلك رابط إعادة تعيين كلمة المرور خلال دقائق.</b><br>' +
+          'راجع صندوق الوارد ومجلد الرسائل غير المرغوب فيها. الرابط صالح لفترة محدودة ويُستخدم مرة واحدة.</div></div>';
+        footer.innerHTML = '<button class="btn primary" data-close2>تمام</button>';
+        footer.querySelector('[data-close2]').onclick = () => m.close();
+      } catch (e) {
+        UI.toast(e.message, 'err');
+        b.disabled = false;
+      }
+    };
+  },
+
+  recoverDialog(prefill) {
+    const body = document.createElement('div');
+    body.innerHTML = '<div class="alert warn">' + icon('alert') +
+      '<div>كود الاسترجاع بيتعمل من صفحة «حسابي» وأنت داخل. لو مش معاك كود، استخدم رابط البريد أو راجع المدير الرئيسي.</div></div>' +
+      UI.field('البريد الإلكتروني', '<input class="input" id="r-mail" dir="ltr" autocomplete="username" value="' + esc(prefill || '') + '" placeholder="name@example.com">', { req: true }) +
+      UI.field('كود الاسترجاع', '<input class="input" id="r-code" dir="ltr" placeholder="XXXX-XXXX-XXXX">', { req: true }) +
+      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="r-new" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">', { req: true }) +
+      UI.field('تأكيد كلمة المرور الجديدة', '<input type="password" class="input" id="r-new2" autocomplete="new-password" placeholder="أعد كتابتها">', { req: true });
+    const footer = document.createElement('div');
+    footer.className = 'row'; footer.style.width = '100%';
+    footer.innerHTML = '<button class="btn primary" data-do>تعيين كلمة المرور</button><button class="btn" data-close>إلغاء</button>';
+    const m = UI.modal({ title: 'الدخول بكود استرجاع', body: body, footer: footer });
+    footer.querySelector('[data-close]').onclick = () => m.close();
+    footer.querySelector('[data-do]').onclick = async () => {
+      const mail = body.querySelector('#r-mail').value;
+      const code = body.querySelector('#r-code').value;
+      const nw = body.querySelector('#r-new').value;
+      const nw2 = body.querySelector('#r-new2').value;
+      if (nw !== nw2) return UI.toast('كلمتا المرور غير متطابقتين', 'err');
+      const b = footer.querySelector('[data-do]');
+      b.disabled = true;
+      try {
+        await Svc.recoverWithCode(mail, code, nw);
+        m.close();
+        UI.toast('تم تعيين كلمة المرور — ادخل بالجديدة');
+        const lu = document.querySelector('#l-user'); if (lu) lu.value = mail;
+        const lp = document.querySelector('#l-pass'); if (lp) { lp.value = ''; lp.focus(); }
+      } catch (e) {
+        UI.toast(e.message, 'err');
+        b.disabled = false;
+      }
+    };
+  },
+
+  /* رابط إعادة التعيين الراجع من البريد: #access_token=...&type=recovery */
+  _recoveryParams() {
+    const h = (location.hash || '').replace(/^#/, '');
+    if (h.indexOf('access_token=') < 0) return null;
+    const q = {};
+    h.split('&').forEach(kv => {
+      const i = kv.indexOf('=');
+      if (i > 0) q[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    });
+    if (q.type !== 'recovery' || !q.access_token) return null;
+    return q;
+  },
+
+  renderRecovery(q) {
+    const app = document.getElementById('app');
+    app.innerHTML = '<div class="login-wrap"><div class="login-card">' +
+      '<div class="login-logo">' + global.Theme.logoOrIcon('mosque', 'ic-lg') + '</div>' +
+      '<h1>تعيين كلمة مرور جديدة</h1>' +
+      '<div class="sub">اختر كلمة مرور جديدة لحسابك ثم ادخل بها</div>' +
+      '<div class="form-grid" style="grid-template-columns:1fr">' +
+      UI.field('كلمة المرور الجديدة', '<input type="password" class="input" id="n-pass" autocomplete="new-password" placeholder="٨ أحرف على الأقل، حروف وأرقام">') +
+      UI.field('تأكيد كلمة المرور', '<input type="password" class="input" id="n-pass2" autocomplete="new-password" placeholder="أعد كتابتها">') +
+      '</div>' +
+      '<button class="btn primary wide" style="margin-top:16px" data-save-pass>حفظ كلمة المرور</button>' +
+      '<div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm" data-cancel>إلغاء</button></div>' +
+      '</div></div>';
+    const p1 = app.querySelector('#n-pass'), p2 = app.querySelector('#n-pass2'), save = app.querySelector('[data-save-pass]');
+    app.querySelector('[data-cancel]').onclick = () => { history.replaceState(null, '', location.pathname); this.renderLogin(); };
+    save.onclick = async () => {
+      const a = p1.value, b = p2.value;
+      if (!a || a.length < 8) return UI.toast('كلمة المرور ٨ أحرف على الأقل', 'err');
+      if (a !== b) return UI.toast('كلمتا المرور غير متطابقتين', 'err');
+      save.disabled = true;
+      try {
+        await global.SupabaseAuth.setPasswordWithToken(q.access_token, a);
+        history.replaceState(null, '', location.pathname);
+        UI.toast('تم تعيين كلمة المرور بنجاح — ادخل بالجديدة');
+        this.renderLogin();
+        const lu = document.querySelector('#l-user');
+        if (lu && q.email) lu.value = q.email;
+      } catch (e) {
+        UI.toast(e.message, 'err');
+        save.disabled = false;
+      }
+    };
   },
 
   /* ------------------------------ الهيكل العام ------------------------------ */
