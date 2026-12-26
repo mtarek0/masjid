@@ -64,15 +64,15 @@ h1,h2,h3,h4{margin:0;font-weight:700;letter-spacing:-.2px}
 
 /* ---------- shell ---------- */
 .shell{display:flex;min-height:100vh}
-.sidebar{width:var(--sb);flex:0 0 var(--sb);background:linear-gradient(180deg,var(--sb1,#0b3b37) 0%,var(--sb2,#0e4f49) 55%,var(--sb1,#0b3b37) 100%);
+.sidebar{width:var(--sb);flex:0 0 var(--sb);background:linear-gradient(180deg,var(--sb1,#3a1a00) 0%,var(--sb2,#552600) 55%,var(--sb1,#3a1a00) 100%);
   color:#dceae7;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;z-index:40}
 .sb-head{padding:22px 20px 16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid rgba(255,255,255,.09)}
 .sb-logo{width:42px;height:42px;border-radius:12px;background:rgba(255,255,255,.1);display:grid;place-items:center;color:#f0d9a8;flex:0 0 auto;border:1px solid rgba(255,255,255,.14)}
 .sb-title{font-weight:700;font-size:15px;color:#fff;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .sb-sub{font-size:11.5px;color:#8fb7b1;margin-top:2px}
 .sb-nav{padding:14px 12px;overflow-y:auto;flex:1}
-.sb-sec{font-size:11px;color:#c9a35e;padding:12px 10px 6px;letter-spacing:.4px}
-.sb-link{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:#cfe3df;text-decoration:none;font-size:14px;font-weight:500;margin-bottom:2px;transition:background .15s,color .15s;position:relative}
+.sb-sec{font-size:11px;color:#e0cba0;padding:12px 10px 6px;letter-spacing:.4px}
+.sb-link{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:#f0e3d2;text-decoration:none;font-size:14px;font-weight:500;margin-bottom:2px;transition:background .15s,color .15s;position:relative}
 .sb-link:hover{background:rgba(255,255,255,.08);color:#fff}
 .sb-link.active{background:rgba(255,255,255,.14);color:#fff;font-weight:600}
 .sb-link.active::before{content:'';position:absolute;inset-inline-end:-4px;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--gold)}
@@ -389,7 +389,7 @@ html.dark{
   --sh-2:0 16px 40px rgba(0,0,0,.5);
 }
 html.dark body{background:var(--bg);color:var(--ink)}
-html.dark .topbar{background:rgba(19,32,41,.9);border-bottom-color:var(--line)}
+html.dark .topbar{background:rgba(20,18,15,.94);border-bottom-color:var(--line)}
 html.dark .tb-btn{background:#242019;border-color:var(--line);color:var(--ink-2)}
 html.dark .tb-btn:hover{background:#2b2620}
 html.dark .tb-search{background:#191612;border-color:var(--line)}
@@ -1116,8 +1116,10 @@ const Theme = {
       root.style.setProperty('--gold-l', Theme.hsl(G, 45, 16));
     } else {
       // رجوع للوضع الفاتح: لازم تتشال أي قيم غامقة اتكتبت قبل كده
-      ['--bg','--card','--line','--line-2','--ink','--ink-2','--muted','--muted-2','--sb1','--sb2']
+      ['--bg','--card','--line','--line-2','--ink','--ink-2','--muted','--muted-2']
         .forEach(k => root.style.removeProperty(k));
+      root.style.setProperty('--sb1', Theme.darken(t.primary, 64));
+      root.style.setProperty('--sb2', Theme.darken(t.primary, 46));
     }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', t.primary);
