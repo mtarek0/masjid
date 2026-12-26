@@ -1306,7 +1306,7 @@ const Svc = {
     const counted = rows.filter(r => r.actual_amount !== null);
     const head = {
       id: U.uid('cnt'),
-      code: (await nextCode('cash_count')) || ('CNT-' + String(Date.now()).slice(-8)),
+      code: (await nextCode('cash_count')) || null,
       date: input.date || U.today(), notes: String(input.notes || ''),
       total_book: U.sum(rows, r => r.book_amount),
       total_actual: U.sum(counted, r => r.actual_amount),
