@@ -432,6 +432,20 @@ html.dark .acct-h.itikaf{background:linear-gradient(120deg,#312b96,#4a42c4)}
 .mut-hit .mh-act{display:flex;gap:6px;flex-wrap:wrap}
 html.dark .mut-hit{background:#17252e;border-color:var(--line)}
 
+/* شبكة أصناف زكاة الفطر */
+.fitr-box{margin-top:16px;border:1px solid var(--line-2);border-radius:12px;padding:12px 14px;background:#fbfcfd}
+.fitr-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+.fitr-toggle{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;cursor:pointer}
+.fitr-toggle input{width:17px;height:17px;accent-color:var(--brand)}
+.fitr-tbl{margin-top:10px}
+.fitr-tbl td,.fitr-tbl th{padding:6px 8px}
+.fitr-tbl .input{padding:6px 9px;font-size:13px}
+.fitr-tbl tfoot td{font-weight:800;background:#f2f6f7}
+input.readonly{background:#f2f6f7;color:var(--muted);cursor:not-allowed}
+html.dark .fitr-box{background:#14212a;border-color:var(--line)}
+html.dark .fitr-tbl tfoot td{background:#17252e}
+html.dark input.readonly{background:#17252e}
+
 </style>
 </head>
 <body>
@@ -550,7 +564,8 @@ global.Crypto2 = Crypto;
 
 /* ------------------------------ طبقة البيانات ------------------------------ */
 const TABLES = ['users', 'settings_kv', 'funds', 'fund_categories', 'donations', 'fund_expenses',
-  'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'audit_log', 'counters'];
+  'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'audit_log', 'counters',
+  'donation_items', 'donation_item_types'];
 
 class LocalAdapter {
   constructor(ns) { this.ns = ns || 'masjid_accounting_v1'; this.mem = null; this.remote = false; }
@@ -994,6 +1009,19 @@ function assertAccount(entity, expected) {
   }
 }
 
+function cleanDonationItems(items) {
+  if (!Array.isArray(items) || !items.length) return [];
+  return items.map((it, i) => {
+    const name = String(it.item_name || '').trim();
+    const count = Number(it.people_count || 1);
+    const amount = U.toMinor(it.amount);
+    if (!name) throw new Error('الصنف في السطر ' + (i + 1) + ': اكتب نوع الصنف');
+    if (!isFinite(count) || count < 1) throw new Error('الصنف ' + name + ': عدد الأفراد لازم ١ أو أكثر');
+    if (!isFinite(amount) || amount <= 0) throw new Error('الصنف ' + name + ': المبلغ لازم يكون أكبر من صفر');
+    return { id: U.uid('dni'), item_type_id: it.item_type_id || null, item_name: name, people_count: Math.round(count), amount: amount };
+  });
+}
+
 const Svc = {
   async createUser(input) {
     const name = (input.name || '').trim();
@@ -1230,8 +1258,31 @@ const Svc = {
       created_at: U.nowISO(), demo: !!input.demo
     };
     assertAccount(row, ACCOUNT_FUNDS);
+    const items = cleanDonationItems(input.items);
+    if (items.length) {
+      row.amount = U.sum(items, it => it.amount);
+      row.notes = row.notes || 'زكاة فطر — ' + items.length + ' صنف';
+    }
     const saved = await DB.insert('donations', row);
-    await Audit.log('create', 'donations', saved.id, null, saved);
+    for (const it of items) {
+      await DB.insert('donation_items', Object.assign({}, it, { donation_id: saved.id, created_at: U.nowISO() }));
+    }
+    await Audit.log('create', 'donations', saved.id, null, Object.assign({}, saved, { items: items.length }));
+    return saved;
+  },
+  async addItemType(name) {
+    const n = String(name || '').trim();
+    if (n.length < 2) throw new Error('اسم الصنف قصير جدًا');
+    const all = await DB.all('donation_item_types');
+    if (all.some(t => U.norm(t.name) === U.norm(n))) throw new Error('الصنف موجود بالفعل');
+    const row = { id: U.uid('dit'), name: n, active: true, created_at: U.nowISO() };
+    const saved = await DB.insert('donation_item_types', row);
+    await Audit.log('create', 'donation_item_types', saved.id, null, saved);
+    return saved;
+  },
+  async setItemTypeActive(id, active) {
+    const saved = await DB.update('donation_item_types', id, { active: !!active });
+    await Audit.log('update', 'donation_item_types', id, null, { active: !!active });
     return saved;
   },
   async updateDonation(id, input) {
@@ -1239,6 +1290,17 @@ const Svc = {
     if (!before) throw new Error('التبرع غير موجود');
     if (before.status === 'void') throw new Error('لا يمكن تعديل عملية ملغاة');
     assertAccount(before, ACCOUNT_FUNDS);
+    if (input.items !== undefined) {
+      const items = cleanDonationItems(input.items);
+      const existing = (await DB.all('donation_items')).filter(x => x.donation_id === id);
+      for (const e of existing) await DB.remove('donation_items', e.id);
+      if (items.length) {
+        for (const it of items) {
+          await DB.insert('donation_items', Object.assign({}, it, { donation_id: id, created_at: U.nowISO() }));
+        }
+        input = Object.assign({}, input, { amount: U.toMajor(U.sum(items, it => it.amount)).toFixed(2) });
+      }
+    }
     const upd = {};
     if (input.date !== undefined) upd.date = input.date;
     if (input.donor !== undefined) { upd.donor = String(input.donor).trim(); if (!upd.donor) throw new Error('اسم المتبرع مطلوب'); }
@@ -1493,9 +1555,9 @@ const Q = {
     return true;
   },
   async loadCore() {
-    const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments'];
+    const keys = ['funds', 'fund_categories', 'donations', 'fund_expenses', 'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'donation_items', 'donation_item_types'];
     const vals = await Promise.all(keys.map(k => DB.all(k)));
-    return { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7] };
+    return { funds: vals[0], fundCats: vals[1], donations: vals[2], fundExpenses: vals[3], itikafCats: vals[4], itikafExpenses: vals[5], mutakifeen: vals[6], payments: vals[7], donationItems: vals[8], itemTypes: vals[9] };
   },
   fundBalances(data) {
     const donations = Q.posted(data.donations);
@@ -1693,6 +1755,9 @@ const Bootstrap = {
     ];
     for (const row of defaults) {
       await DB.insert('funds', { id: U.uid('fnd'), name: row[0], description: row[1], active: true, archived: false, account_type: ACCOUNT_FUNDS, created_at: U.nowISO(), created_by: admin.id });
+    }
+    for (const n of ['مكرونة', 'رز', 'فاصوليا', 'لوبيا', 'عدس']) {
+      await DB.insert('donation_item_types', { id: U.uid('dit'), name: n, active: true, created_at: U.nowISO() });
     }
     for (const n of ['مستلزمات', 'كفالات', 'نقل وتوزيع', 'مصاريف إدارية']) {
       await DB.insert('fund_categories', { id: U.uid('cat'), name: n, account_type: ACCOUNT_FUNDS, active: true, archived: false, created_at: U.nowISO() });
@@ -2542,8 +2607,16 @@ V.donations = async function (ctx) {
   }
 };
 
-function donationForm(rec, data, onDone) {
+const DEFAULT_ITEM_TYPES = ['مكرونة', 'رز', 'فاصوليا', 'لوبيا', 'عدس'];
+async function donationForm(rec, data, onDone) {
   const funds = data.funds.filter(f => !f.archived || (rec && f.id === rec.fund_id));
+  let types = (data.itemTypes || []).filter(t => t.active !== false);
+  if (!types.length) {
+    for (const n of DEFAULT_ITEM_TYPES) { try { await Svc.addItemType(n); } catch (e) { } }
+    data = await Q.loadCore();
+    types = (data.itemTypes || []).filter(t => t.active !== false);
+  }
+  const recItems = rec ? (data.donationItems || []).filter(x => x.donation_id === rec.id) : [];
   const body = document.createElement('div');
   body.innerHTML = '<div class="form-grid">' +
     UI.field('تاريخ التبرع', '<input type="date" class="input" id="f-date" value="' + esc(rec ? rec.date : U.today()) + '" required>', { req: true }) +
@@ -2552,8 +2625,115 @@ function donationForm(rec, data, onDone) {
     UI.field('الصندوق المخصص', UI.selectHtml('f-fund', [{ value: '', label: '— اختر الصندوق —' }].concat(funds.map(f => ({ value: f.id, label: f.name + (f.active ? '' : ' (موقوف)') }))), rec ? rec.fund_id : ''), { req: true }) +
     UI.field('ملاحظات إضافية', '<textarea class="input" id="f-notes" rows="2">' + esc(rec ? rec.notes : '') + '</textarea>', { full: true }) +
     '</div>' +
+    '<div class="fitr-box" id="fitr-box">' +
+      '<div class="fitr-head">' +
+        '<label class="fitr-toggle"><input type="checkbox" id="f-fitr"><span>تبرع بأصناف (زكاة الفطر)</span></label>' +
+        '<span class="small muted">عدد الأفراد ونوع الصنف والمبلغ — الإجمالي بيتحسب لوحده</span>' +
+      '</div>' +
+      '<div id="fitr-body" hidden>' +
+        '<div class="tbl-wrap"><table class="tbl fitr-tbl"><thead><tr>' +
+          '<th style="width:110px">عدد الأفراد</th><th>نوع الصنف</th><th style="width:150px">المبلغ (ج.م)</th><th style="width:46px"></th>' +
+        '</tr></thead><tbody id="fitr-rows"></tbody>' +
+        '<tfoot><tr><td colspan="2">إجمالي الأصناف</td><td class="num" id="fitr-total">0.00</td><td></td></tr></tfoot></table></div>' +
+        '<div class="row" style="margin-top:10px;gap:8px">' +
+          '<button type="button" class="btn sm" id="fitr-add">' + icon('plus', 'ic-sm') + ' سطر جديد</button>' +
+          '<button type="button" class="btn sm" id="fitr-newtype">' + icon('filter', 'ic-sm') + ' صنف جديد في القائمة</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>' +
     '<div class="alert info" style="margin-top:14px">' + icon('alert') + '<div>هذه العملية تُسجَّل على <b>حساب السندات والصناديق</b> فقط. اشتراكات المعتكفين لها حسابها المستقل في قسم الاعتكاف.</div></div>' +
     (rec ? '<div class="small muted" style="margin-top:10px">رقم العملية: ' + esc(rec.code) + '</div>' : '');
+
+  const fitrChk = body.querySelector('#f-fitr');
+  const fitrBody = body.querySelector('#fitr-body');
+  const rowsHost = body.querySelector('#fitr-rows');
+  const totalEl = body.querySelector('#fitr-total');
+  const amountEl = body.querySelector('#f-amount');
+  const fundSel = body.querySelector('#f-fund');
+  let itemTypes = types.slice();
+
+  const typeOptions = (sel) => itemTypes.map(t => '<option value="' + esc(t.id) + '" data-name="' + esc(t.name) + '"' + (t.id === sel ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('');
+
+  const recalc = () => {
+    const rows = [...rowsHost.querySelectorAll('tr')];
+    let total = 0;
+    rows.forEach(tr => {
+      const v = U.toMinor(tr.querySelector('[data-amt]').value);
+      if (isFinite(v) && v > 0) total += v;
+    });
+    totalEl.textContent = U.fmtMoney(total, false);
+    if (fitrChk.checked) {
+      amountEl.value = U.toMajor(total).toFixed(2);
+      amountEl.readOnly = true;
+      amountEl.classList.add('readonly');
+    } else {
+      amountEl.readOnly = false;
+      amountEl.classList.remove('readonly');
+    }
+    return total;
+  };
+
+  const addRow = (it) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td><input class="input num" data-cnt inputmode="numeric" value="' + esc(it ? it.people_count : 1) + '"></td>' +
+      '<td><select class="input" data-type>' + typeOptions(it ? it.item_type_id : '') + '</select></td>' +
+      '<td><input class="input num" data-amt inputmode="decimal" value="' + (it ? U.toMajor(it.amount).toFixed(2) : '') + '" placeholder="0.00"></td>' +
+      '<td><button type="button" class="btn icon sm danger" data-delrow title="حذف السطر">' + icon('trash', 'ic-sm') + '</button></td>';
+    rowsHost.appendChild(tr);
+    tr.querySelector('[data-amt]').oninput = recalc;
+    tr.querySelector('[data-cnt]').oninput = recalc;
+    tr.querySelector('[data-delrow]').onclick = () => { tr.remove(); recalc(); };
+    recalc();
+    return tr;
+  };
+
+  const setFitr = (on) => {
+    fitrChk.checked = !!on;
+    fitrBody.hidden = !on;
+    if (on && !rowsHost.querySelector('tr')) addRow(null);
+    recalc();
+  };
+
+  fitrChk.onchange = () => setFitr(fitrChk.checked);
+  body.querySelector('#fitr-add').onclick = () => addRow(null);
+  body.querySelector('#fitr-newtype').onclick = async () => {
+    const name = await UI.promptDialog({ title: 'صنف جديد', label: 'اسم الصنف (مثال: مكرونة)', ok: 'إضافة' });
+    if (!name) return;
+    try {
+      const saved = await Svc.addItemType(name);
+      itemTypes.push(saved);
+      [...rowsHost.querySelectorAll('[data-type]')].forEach(sel => {
+        const cur = sel.value;
+        sel.innerHTML = typeOptions(cur);
+      });
+      const last = rowsHost.querySelector('tr:last-child [data-type]');
+      if (last && !last.value) last.value = saved.id;
+      UI.toast('تمت إضافة الصنف «' + saved.name + '»');
+    } catch (e) { UI.toast(e.message, 'err'); }
+  };
+
+  // لو الصندوق زكاة الفطر أو التبرع قديم فيه بنود → افتح الشبكة تلقائيًا
+  const isFitrFund = () => {
+    const f = funds.find(x => x.id === fundSel.value);
+    return f ? U.norm(f.name).includes(U.norm('زكاة الفطر')) : false;
+  };
+  fundSel.onchange = () => { if (isFitrFund()) setFitr(true); };
+  if (recItems.length) { setFitr(true); recItems.forEach(it => addRow(it)); }
+  else if (isFitrFund()) setFitr(true);
+
+  const collectItems = () => {
+    if (!fitrChk.checked) return [];
+    return [...rowsHost.querySelectorAll('tr')].map(tr => {
+      const sel = tr.querySelector('[data-type]');
+      const opt = sel.options[sel.selectedIndex];
+      return {
+        item_type_id: sel.value || null,
+        item_name: opt ? opt.dataset.name : '',
+        people_count: Number(tr.querySelector('[data-cnt]').value || 1),
+        amount: tr.querySelector('[data-amt]').value
+      };
+    }).filter(it => it.item_name && String(it.amount).trim() !== '');
+  };
 
   const footer = document.createElement('div');
   footer.className = 'row'; footer.style.width = '100%';
@@ -2561,18 +2741,26 @@ function donationForm(rec, data, onDone) {
 
   const m = UI.modal({ title: rec ? 'تعديل تبرع' : 'تسجيل تبرع جديد', body: body, footer: footer, size: 'lg' });
   footer.querySelector('[data-save]').onclick = async () => {
+    const items = collectItems();
+    if (fitrChk.checked && !items.length) return UI.toast('أضف صنفًا واحدًا على الأقل أو ألغِ تفعيل «تبرع بأصناف»', 'err');
     const payload = {
       date: body.querySelector('#f-date').value,
       donor: body.querySelector('#f-donor').value,
       amount: body.querySelector('#f-amount').value,
       fund_id: body.querySelector('#f-fund').value,
-      notes: body.querySelector('#f-notes').value
+      notes: body.querySelector('#f-notes').value,
+      items: items
     };
+    const saveBtn = footer.querySelector('[data-save]');
+    saveBtn.disabled = true;
     try {
       if (rec) { await Svc.updateDonation(rec.id, payload); UI.toast('تم تعديل التبرع'); }
-      else { await Svc.createDonation(payload); UI.toast('تم تسجيل التبرع بنجاح'); }
+      else {
+        await Svc.createDonation(payload);
+        UI.toast(items.length ? 'تم تسجيل تبرع الأصناف — ' + U.fmtMoney(U.toMinor(amountEl.value)) : 'تم تسجيل التبرع بنجاح');
+      }
       m.close(); onDone();
-    } catch (e) { UI.toast(e.message, 'err'); }
+    } catch (e) { UI.toast(e.message, 'err'); saveBtn.disabled = false; }
   };
 }
 global.donationForm = donationForm;
@@ -3512,7 +3700,7 @@ V.reports = async function (ctx) {
     '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>');
 
   const tabs = '<div class="tabs no-print">' +
-    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['itikaf', 'تقرير الاعتكاف', 'itikaf']]
+    [['general', 'التقرير المالي العام', 'reports'], ['funds', 'تقرير السندات والصناديق', 'funds'], ['fitr', 'زكاة الفطر — الأصناف', 'donation'], ['itikaf', 'تقرير الاعتكاف', 'itikaf']]
       .map(t => '<button class="tab ' + (R.tab === t[0] ? 'on' + (t[0] === 'itikaf' ? ' itikaf' : '') : '') + '" data-tab="' + t[0] + '">' + icon(t[2], 'ic-sm') + ' ' + t[1] + '</button>').join('') +
     '</div>';
 
@@ -3532,6 +3720,7 @@ V.reports = async function (ctx) {
   let body = '';
   if (R.tab === 'general') body = generalReport(data, period);
   else if (R.tab === 'funds') body = fundsReport(data, period, fundMap);
+  else if (R.tab === 'fitr') body = fitrReport(data, period);
   else body = itikafReport(data, period);
 
   ctx.set(head + tabs + filters + body);
@@ -3619,6 +3808,57 @@ function fundsReport(data, period, fundMap) {
 }
 
 /* ------------------------------ تقرير الاعتكاف ------------------------------ */
+function fitrReport(data, period) {
+  const items = (data.donationItems || []);
+  const donations = Q.posted(data.donations).filter(d => Q.inRange(d, R.from, R.to));
+  const donMap = new Map(donations.map(d => [d.id, d]));
+  const lines = items.filter(it => donMap.has(it.donation_id));
+  const donIds = [...new Set(lines.map(l => l.donation_id))];
+  const total = U.sum(lines, l => l.amount);
+  const people = U.sum(lines, l => l.people_count || 0);
+  const byType = {};
+  lines.forEach(l => {
+    const k = l.item_name || 'غير مسمى';
+    byType[k] = byType[k] || { name: k, amount: 0, lines: 0, people: 0 };
+    byType[k].amount += l.amount;
+    byType[k].lines += 1;
+    byType[k].people += (l.people_count || 0);
+  });
+  const typeRows = Object.values(byType).sort((a, b) => b.amount - a.amount);
+
+  return '<div class="report-frame">' +
+    reportHead('تقرير زكاة الفطر — تفصيل الأصناف', 'عدد المتبرعين وإجمالي كل صنف على حدة', period, 'funds') +
+    '<div class="stats" style="grid-template-columns:repeat(4,1fr);margin-bottom:16px">' +
+      statCard({ label: 'عدد المتبرعين', value: U.fmtInt(donIds.length), sub: 'تبرع فيه أصناف', icon: 'users', tone: 'brand' }) +
+      statCard({ label: 'إجمالي المبالغ', value: U.fmtMoney(total), sub: U.fmtInt(lines.length) + ' بند صنف', icon: 'coins', tone: 'brand' }) +
+      statCard({ label: 'إجمالي الأفراد', value: U.fmtInt(people), sub: 'مجموع عدد الأفراد', icon: 'user', tone: 'brand' }) +
+      statCard({ label: 'عدد الأصناف', value: U.fmtInt(typeRows.length), sub: 'أصناف مختلفة', icon: 'filter', tone: 'brand' }) +
+    '</div>' +
+    '<div class="rp-sec"><h4>الإجمالي لكل صنف</h4>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الصنف</th><th class="num">عدد البنود</th><th class="num">عدد الأفراد</th><th class="num">الإجمالي</th><th class="num">النسبة</th></tr></thead><tbody>' +
+      (typeRows.length ? typeRows.map(t => '<tr><td><b>' + esc(t.name) + '</b></td><td class="num">' + U.fmtInt(t.lines) + '</td><td class="num">' + U.fmtInt(t.people) + '</td><td class="num"><b>' + U.fmtMoney(t.amount, false) + '</b></td><td class="num">' + (total ? Math.round(t.amount / total * 100) : 0) + '%</td></tr>').join('')
+        : '<tr><td colspan="5" class="center muted">مفيش تبرعات أصناف في الفترة دي</td></tr>') +
+      '</tbody><tfoot><tr><td>الإجمالي</td><td class="num">' + U.fmtInt(lines.length) + '</td><td class="num">' + U.fmtInt(people) + '</td><td class="num">' + U.fmtMoney(total, false) + '</td><td class="num">100%</td></tr></tfoot></table></div></div>' +
+    '<div class="rp-sec"><h4>تبرعات زكاة الفطر (' + U.fmtInt(donIds.length) + ')</h4>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>رقم العملية</th><th>التاريخ</th><th>المتبرع</th><th class="num">الأصناف</th><th class="num">الأفراد</th><th class="num">الإجمالي</th></tr></thead><tbody>' +
+      (donIds.length ? U.sortBy(donIds.map(id => {
+        const d = donMap.get(id);
+        const ls = lines.filter(l => l.donation_id === id);
+        return { d: d, lines: ls.length, people: U.sum(ls, l => l.people_count || 0), amount: U.sum(ls, l => l.amount) };
+      }), r => r.d.date, 'desc').map(r => '<tr><td class="mono small">' + esc(r.d.code) + '</td><td>' + U.fmtDate(r.d.date) + '</td><td>' + esc(r.d.donor) + '</td><td class="num">' + U.fmtInt(r.lines) + '</td><td class="num">' + U.fmtInt(r.people) + '</td><td class="num"><b>' + U.fmtMoney(r.amount, false) + '</b></td></tr>').join('')
+        : '<tr><td colspan="6" class="center muted">لا يوجد تبرعات في هذه الفترة</td></tr>') +
+      '</tbody><tfoot><tr><td colspan="3">الإجمالي</td><td class="num">' + U.fmtInt(lines.length) + '</td><td class="num">' + U.fmtInt(people) + '</td><td class="num">' + U.fmtMoney(total, false) + '</td></tr></tfoot></table></div></div>' +
+    '<div class="rp-sec"><h4>تفاصيل البنود (' + U.fmtInt(lines.length) + ')</h4>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>المتبرع</th><th>الصنف</th><th class="num">عدد الأفراد</th><th class="num">المبلغ</th></tr></thead><tbody>' +
+      (lines.length ? U.sortBy(lines, l => (donMap.get(l.donation_id) || {}).date || '', 'desc').map(l => {
+        const d = donMap.get(l.donation_id) || {};
+        return '<tr><td>' + U.fmtDate(d.date) + '</td><td>' + esc(d.donor || '—') + '</td><td>' + esc(l.item_name) + '</td><td class="num">' + U.fmtInt(l.people_count) + '</td><td class="num">' + U.fmtMoney(l.amount, false) + '</td></tr>';
+      }).join('')
+        : '<tr><td colspan="5" class="center muted">لا توجد بنود في هذه الفترة</td></tr>') +
+      '</tbody><tfoot><tr><td colspan="4">الإجمالي</td><td class="num">' + U.fmtMoney(total, false) + '</td></tr></tfoot></table></div></div>' +
+    signBlock() + '</div>';
+}
+
 function itikafReport(data, period) {
   let payments = Q.posted(data.payments);
   let expenses = Q.posted(data.itikafExpenses);
@@ -3668,6 +3908,22 @@ function itikafReport(data, period) {
 
 /* ------------------------------ التصدير ------------------------------ */
 function currentRows(data) {
+  if (R.tab === 'fitr') {
+    const donations = Q.posted(data.donations).filter(d => Q.inRange(d, R.from, R.to));
+    const donMap = new Map(donations.map(d => [d.id, d]));
+    const lines = (data.donationItems || []).filter(it => donMap.has(it.donation_id));
+    const byType = {};
+    lines.forEach(l => {
+      const k = l.item_name || 'غير مسمى';
+      byType[k] = byType[k] || { name: k, amount: 0, lines: 0, people: 0 };
+      byType[k].amount += l.amount; byType[k].lines++; byType[k].people += (l.people_count || 0);
+    });
+    return {
+      title: 'تقرير زكاة الفطر — الأصناف',
+      cols: [{ label: 'الصنف' }, { label: 'عدد البنود' }, { label: 'عدد الأفراد' }, { label: 'الإجمالي' }],
+      rows: Object.values(byType).sort((a, b) => b.amount - a.amount).map(t => [t.name, t.lines, t.people, U.toMajor(t.amount).toFixed(2)])
+    };
+  }
   if (R.tab === 'funds') {
     const balances = Q.fundBalances(data);
     return {
