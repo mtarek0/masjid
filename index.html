@@ -1109,9 +1109,10 @@ const Theme = {
       root.style.setProperty('--brand-l', Theme.hsl(P, 38, 15));
       root.style.setProperty('--gold', G);
       root.style.setProperty('--gold-l', Theme.hsl(G, 45, 16));
-    } else if (dark) {
-      root.style.setProperty('--bg', '');
-      root.style.setProperty('--card', '');
+    } else {
+      // رجوع للوضع الفاتح: لازم تتشال أي قيم غامقة اتكتبت قبل كده
+      ['--bg','--card','--line','--line-2','--ink','--ink-2','--muted','--muted-2','--sb1','--sb2']
+        .forEach(k => root.style.removeProperty(k));
     }
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', t.primary);
