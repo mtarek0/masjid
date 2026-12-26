@@ -1114,6 +1114,23 @@ const Svc = {
     await Audit.log('update', 'users', me.id, null, { password_changed: true }, 'تغيير كلمة المرور');
     return true;
   },
+  async deleteUser(id) {
+    const me = Session.user;
+    if (!me) throw new Error('يجب تسجيل الدخول أولًا');
+    if (id === me.id) throw new Error('لا يمكنك حذف حسابك الحالي');
+    const before = await DB.get('users', id);
+    if (!before) throw new Error('المستخدم غير موجود');
+    const users = await DB.all('users');
+    const admins = users.filter(u => u.role === 'admin' && u.active !== false);
+    if (before.role === 'admin' && admins.length <= 1) throw new Error('لا يمكن حذف آخر مدير رئيسي — عيّن مديرًا آخر أولًا');
+    if (DB.remote) {
+      await DB.adapter.rpc('app_admin_delete_staff', { p_user_id: id });
+    } else {
+      await DB.remove('users', id);
+    }
+    await Audit.log('delete', 'users', id, { name: before.name, username: before.username, email: before.email || null, role: before.role }, null, 'حذف مستخدم');
+    return true;
+  },
   async login(username, password) {
     const users = await DB.all('users');
     const u = users.find(x => (x.username || '').toLowerCase() === String(username || '').trim().toLowerCase());
@@ -3225,12 +3242,32 @@ V.users = async function (ctx) {
         { key: 'created_at', label: 'تاريخ الإنشاء', cls: 'nowrap', render: u => '<span class="small muted">' + U.fmtDate(u.created_at) + '</span>' }
       ],
       rows: users, emptyText: 'لا يوجد مستخدمون',
-      rowActions: (u) => canEdit ? '<button class="btn icon sm" data-edit="' + u.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>' : '<span class="small muted">—</span>'
+      rowActions: (u) => canEdit
+        ? '<button class="btn icon sm" data-edit="' + u.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>' +
+          (u.id === Session.user.id ? '' : '<button class="btn icon sm danger" data-del="' + u.id + '" title="حذف">' + icon('trash', 'ic-sm') + '</button>')
+        : '<span class="small muted">—</span>'
     });
   ctx.set(html);
   const root = ctx.root, rerender = () => V.users(ctx);
   const add = root.querySelector('[data-add]'); if (add) add.onclick = () => userForm(null, rerender);
   root.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => userForm(users.find(u => u.id === b.dataset.edit), rerender));
+  root.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const target = users.find(u => u.id === b.dataset.del);
+    if (!target) return;
+    const ok = await UI.confirmDialog({
+      title: 'حذف مستخدم',
+      message: 'حذف «' + target.name + '» نهائيًا؟ الحساب هيتشال من Supabase Auth ومش هيقدر يدخل تاني. العمليات المالية المرتبطة بيه مش هتتأثر.',
+      yes: 'حذف نهائي',
+      danger: true
+    });
+    if (!ok) return;
+    b.disabled = true;
+    try {
+      await Svc.deleteUser(target.id);
+      UI.toast('تم حذف المستخدم');
+      rerender();
+    } catch (e) { UI.toast(e.message, 'err'); b.disabled = false; }
+  });
 };
 
 function permMatrixHtml(perms) {
