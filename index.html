@@ -641,6 +641,12 @@ html.dark table.tbl tbody tr:hover{background:#221e19}
   .tbl-cards tbody td .tbl-actions{display:flex;gap:8px}
   html.dark .tbl-cards tbody tr{background:#1c1916;border-color:var(--line)}
 }
+/* ---------- كلمات المرور المقروءة (المدير الرئيسي) ---------- */
+.pw-cell{display:inline-flex;align-items:center;gap:7px}
+.pw-cell .pw-val{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--brand-l);color:var(--brand-d);padding:2px 8px;border-radius:7px;font-size:12.5px;direction:ltr;letter-spacing:.2px}
+.pw-cell .pw-dots{letter-spacing:2px;color:var(--muted);font-weight:800;font-size:13px}
+.pw-cell .btn.icon.sm{padding:3px 6px}
+html.dark .pw-cell .pw-val{background:#2a2416;color:#e8cf7a}
 
 </style>
 </head>
@@ -761,7 +767,7 @@ global.Crypto2 = Crypto;
 /* ------------------------------ طبقة البيانات ------------------------------ */
 const TABLES = ['users', 'settings_kv', 'funds', 'fund_categories', 'donations', 'fund_expenses',
   'itikaf_categories', 'itikaf_expenses', 'mutakifeen', 'mutakif_payments', 'audit_log', 'counters',
-  'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines'];
+  'donation_items', 'donation_item_types', 'cash_counts', 'cash_count_lines', 'user_credentials'];
 
 class LocalAdapter {
   constructor(ns) { this.ns = ns || 'masjid_accounting_v1'; this.mem = null; this.remote = false; }
@@ -1333,9 +1339,11 @@ const Svc = {
     const row = {
       id: U.uid('usr'), name, username, role: input.role || 'viewer',
       permissions: input.permissions || (ROLE_TEMPLATES[input.role] ? ROLE_TEMPLATES[input.role]() : emptyPerms()),
-      active: input.active !== false, salt: h.salt, password_hash: h.hash, created_at: U.nowISO()
+      active: input.active !== false, salt: h.salt, password_hash: h.hash, created_at: U.nowISO(),
+      is_owner: users.length === 0
     };
     const saved = await DB.insert('users', row);
+    await Svc._storeCredential(saved.id, input.password);
     await Audit.log('create', 'users', saved.id, null, { name, username, role: row.role, active: row.active });
     return saved;
   },
@@ -1354,6 +1362,7 @@ const Svc = {
       } else {
         const h = await Crypto.hash(newPassword);
         upd.salt = h.salt; upd.password_hash = h.hash;
+        await Svc._storeCredential(id, newPassword);
       }
     }
     if (DB.remote && patch.active !== undefined) {
@@ -1409,6 +1418,27 @@ const Svc = {
     await Audit.log('update', 'users', u.id, null, { recovered: true }, 'استرجاع كلمة المرور بكود');
     return true;
   },
+  /* ---------- كلمات المرور المقروءة: للمدير الرئيسي فقط ---------- */
+  async _storeCredential(userId, password) {
+    if (!userId || !password) return;
+    if (DB.remote) return; // السحابة بتخزنها جوه الدالة نفسها
+    try {
+      const all = await DB.all('user_credentials');
+      const found = all.find(x => x.user_id === userId);
+      const row = { user_id: userId, password_plain: String(password), updated_at: U.nowISO() };
+      if (found) await DB.update('user_credentials', found.id, { password_plain: row.password_plain, updated_at: row.updated_at });
+      else await DB.insert('user_credentials', Object.assign({ id: U.uid('ucr') }, row));
+    } catch (e) { console.warn('credential store', e); }
+  },
+  async ownerPasswords() {
+    const me = Session.user;
+    if (!me || !me.is_owner) return [];
+    if (DB.remote) {
+      const rows = await DB.adapter.rpc('app_owner_list_passwords');
+      return Array.isArray(rows) ? rows : [];
+    }
+    try { return await DB.all('user_credentials'); } catch (e) { return []; }
+  },
   async changePassword(currentPassword, newPassword) {
     const me = Session.user;
     if (!me) throw new Error('يجب تسجيل الدخول أولًا');
@@ -1426,6 +1456,7 @@ const Svc = {
       if (!ok) throw new Error('كلمة المرور الحالية غير صحيحة');
       const h = await Crypto.hash(nw);
       await DB.update('users', me.id, { salt: h.salt, password_hash: h.hash });
+      await Svc._storeCredential(me.id, nw);
     }
     await Audit.log('update', 'users', me.id, null, { password_changed: true }, 'تغيير كلمة المرور');
     return true;
@@ -5509,16 +5540,38 @@ const pageHead = global.pageHead, statCard = global.statCard;
 V.users = async function (ctx) {
   const users = U.sortBy(await global.DB.all('users'), u => u.created_at);
   const canAdd = Session.can('users', 'add'), canEdit = Session.can('users', 'edit');
+  const isOwner = !!(Session.user && Session.user.is_owner);
+  // كلمات المرور المقروءة: بتتحمّل للمدير الرئيسي بس، والداتابيز نفسها بترفض غيره
+  const pwMap = new Map();
+  if (isOwner) {
+    try { (await Svc.ownerPasswords()).forEach(r => pwMap.set(r.user_id, r)); }
+    catch (e) { UI.toast('تعذر تحميل كلمات المرور: ' + e.message, 'err'); }
+  }
+  const ownerNote = isOwner
+    ? '<div class="alert warn" style="margin-bottom:16px">' + icon('eye') +
+      '<div><b>كلمات المرور دي مقروءة:</b> كل كلمة مرور بتتحفظ كنسخة نصية عشان تقدر تقراها في أي وقت، وبتظهر في عمود «كلمة المرور» تحت. النسخة دي يشوفها <b>المدير الرئيسي فقط</b> — أي مستخدم تاني بيدخل الشاشة دي مش هيشوفها خالص، والقراءة مرفوضة من قاعدة البيانات نفسها. كلمة المرور الحقيقية اللي بيدخل بها المستخدم محفوظة مشفرة زي ما هي.</div></div>'
+    : '';
+  const pwCol = isOwner ? [{
+    key: 'pw', label: 'كلمة المرور', cls: 'nowrap', render: u => {
+      const rec = pwMap.get(u.id);
+      if (!rec || !rec.password_plain) return '<span class="small muted">غير محفوظة — عيّن كلمة مرور جديدة لتظهر هنا</span>';
+      return '<span class="pw-cell"><code class="pw-val" hidden>' + esc(rec.password_plain) + '</code>' +
+        '<span class="pw-dots">••••••</span>' +
+        '<button type="button" class="btn icon sm" data-pw-eye title="إظهار / إخفاء">' + icon('eye', 'ic-sm') + '</button></span>';
+    }
+  }] : [];
   const html = pageHead('المستخدمون والصلاحيات', 'إدارة الحسابات وتخصيص صلاحيات كل مستخدم على حدة',
     canAdd ? '<button class="btn primary" data-add>' + icon('plus', 'ic-sm') + ' مستخدم جديد</button>' : '') +
     '<div class="alert info" style="margin-bottom:16px">' + icon('lock') +
     '<div><b>الصلاحيات:</b> المدير الرئيسي يتحكم في كل شيء. لكل مستخدم صلاحيات مستقلة (اطلاع / إضافة / تعديل / اعتماد / تصدير) في كل قسم. الصلاحيات تُفحص عند كل عملية، وليست مجرد إخفاء للأزرار.</div></div>' +
+    ownerNote +
     UI.table({
       columns: [
         { key: 'name', label: 'الاسم', render: u => '<div class="row" style="gap:9px"><span class="sb-logo" style="width:30px;height:30px;border-radius:50%;background:var(--brand-l);color:var(--brand-d);display:grid;place-items:center;font-weight:700;font-size:12px">' + esc((u.name || '?').slice(0, 1)) + '</span><b>' + esc(u.name) + '</b></div>' },
         { key: 'email', label: global.DB.remote ? 'البريد الإلكتروني' : 'اسم الدخول', cls: 'nowrap', render: u => global.DB.remote
             ? '<span class="mono small" dir="ltr">' + esc(u.email || '—') + '</span>'
             : '<span class="mono small">' + esc(u.username) + '</span>' },
+      ].concat(pwCol).concat([
         { key: 'role', label: 'الدور', render: u => '<span class="badge ' + (u.role === 'admin' ? 'brand' : u.role === 'accountant' ? 'ok' : u.role === 'data_entry' ? 'warn' : '') + '">' + esc(PERM.ROLE_LABELS[u.role] || u.role) + '</span>' },
         { key: 'perms', label: 'ملخص الصلاحيات', render: u => {
             if (u.role === 'admin') return '<span class="small muted">كل الصلاحيات</span>';
@@ -5528,7 +5581,7 @@ V.users = async function (ctx) {
           } },
         { key: 'active', label: 'الحالة', render: u => u.active === false ? '<span class="badge danger">موقوف</span>' : '<span class="badge ok">نشط</span>' },
         { key: 'created_at', label: 'تاريخ الإنشاء', cls: 'nowrap', render: u => '<span class="small muted">' + U.fmtDate(u.created_at) + '</span>' }
-      ],
+      ]),
       rows: users, emptyText: 'لا يوجد مستخدمون',
       rowActions: (u) => canEdit
         ? '<button class="btn icon sm" data-edit="' + u.id + '" title="تعديل">' + icon('edit', 'ic-sm') + '</button>' +
@@ -5537,6 +5590,16 @@ V.users = async function (ctx) {
     });
   ctx.set(html);
   const root = ctx.root, rerender = () => V.users(ctx);
+  root.querySelectorAll('[data-pw-eye]').forEach(b => {
+    b.onclick = () => {
+      const cell = b.closest('.pw-cell');
+      if (!cell) return;
+      const val = cell.querySelector('.pw-val'), dots = cell.querySelector('.pw-dots');
+      const show = val.hidden;
+      val.hidden = !show; dots.hidden = show;
+      b.title = show ? 'إخفاء' : 'إظهار';
+    };
+  });
   const add = root.querySelector('[data-add]'); if (add) add.onclick = () => userForm(null, rerender);
   root.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => userForm(users.find(u => u.id === b.dataset.edit), rerender));
   root.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
@@ -5585,7 +5648,7 @@ function userForm(rec, onDone) {
     '<div class="row" style="gap:8px;flex-wrap:nowrap"><input type="password" class="input" id="u-pass" autocomplete="new-password" style="flex:1" placeholder="' + (rec ? 'اتركها فارغة للإبقاء على الحالية' : '٦ أحرف على الأقل') + '">' +
     '<button type="button" class="btn icon sm" data-gen title="توليد كلمة مرور قوية">' + icon('lock', 'ic-sm') + '</button>' +
     '<button type="button" class="btn icon sm" data-eye title="إظهار / إخفاء">' + icon('eye', 'ic-sm') + '</button></div>',
-    { help: rec ? 'إعادة التعيين تُطبَّق فورًا على حساب الدخول' : 'تُخزَّن مشفرة في Supabase Auth — احفظها وسلّمها للمستخدم' });
+    { help: rec ? 'إعادة التعيين تُطبَّق فورًا على حساب الدخول، وبتظهر للمدير الرئيسي في عمود «كلمة المرور»' : 'الدخول بيتحفظ مشفر، ونسخة مقروءة بتظهر للمدير الرئيسي في الشاشة دي' });
   body.innerHTML = '<div class="form-grid">' +
     UI.field('الاسم', '<input class="input" id="u-name" value="' + esc(rec ? rec.name : '') + '">', { req: true }) +
     idField + passField +
@@ -5684,6 +5747,7 @@ V.account = async function (ctx) {
         '<div class="small muted" style="margin-top:10px">' + (isRemote
           ? 'يتم التحقق من كلمة المرور الحالية على السيرفر قبل التغيير. تبقى جلستك مفتوحة بعد التغيير.'
           : 'يتم التحقق من كلمة المرور الحالية على هذا الجهاز قبل التغيير.') + '</div>' +
+        (u.is_owner ? '' : '<div class="alert warn" style="margin-top:12px">' + icon('eye') + '<div>المدير الرئيسي يقدر يشوف كلمة المرور بتاعتك من شاشة «المستخدمون» — دي نسخة مقروءة بتتحفظ للمراجعة.</div></div>') +
       '</div></div>' +
       '<div class="card" style="grid-column:1 / -1"><div class="card-h"><h3>كود الاسترجاع</h3><span class="hint">لو نسيت كلمة المرور</span></div><div class="card-b">' +
         '<div class="small muted" style="margin-bottom:10px">اعمل كود استرجاع واحفظه في مكان آمن. لو نسيت كلمة المرور، تقدر تدخل من شاشة الدخول بـ «الدخول بكود استرجاع» من غير ما تحتاج بريد. الكود يظهر مرة واحدة فقط ويُستخدم مرة واحدة.</div>' +
