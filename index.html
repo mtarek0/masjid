@@ -704,6 +704,8 @@ const U = {
     return Math.round(parseFloat(s) * 100);
   },
   toMajor(minor) { return (Number(minor || 0) / 100); },
+  // رقم للتصدير (Excel) — قيم رقمية قابلة للجمع، مش نص
+  money2(minor) { return Math.round(Number(minor || 0)) / 100; },
   fmtMoney(minor, withCur) {
     const n = U.toMajor(minor);
     const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -837,12 +839,38 @@ class SupabaseAdapter {
       'Prefer': 'return=representation'
     };
   }
-  async _req(path, opts) {
+  /* تجديد الجلسة مرة واحدة عند انتهاء صلاحية التوكن، بدل ما الشاشات كلها تفشل */
+  async _refreshOnce() {
+    try {
+      const cur = (global.SupabaseAuth && global.SupabaseAuth.session()) || this.session;
+      if (!cur || !cur.refresh_token) return false;
+      const n = await global.SupabaseAuth.refresh(cur);
+      this.session = n;
+      return true;
+    } catch (e) { return false; }
+  }
+  _expiredError() {
+    try { global.SupabaseAuth.save(null); } catch (e) { }
+    try {
+      if (global.Session) global.Session.clear();
+      if (global.App && global.App._clearSession) global.App._clearSession();
+      if (global.App && global.App.renderLogin) global.App.renderLogin();
+      if (global.UI && global.UI.toast) global.UI.toast('انتهت صلاحية الجلسة — سجّل الدخول من جديد', 'warn');
+    } catch (e) { }
+    const err = new Error('انتهت صلاحية الجلسة — سجّل الدخول من جديد');
+    err.code = 'SESSION_EXPIRED';
+    return err;
+  }
+  async _req(path, opts, _retried) {
     opts = opts || {};
     const res = await fetch(this.url + '/rest/v1/' + path, {
       method: opts.method || 'GET', headers: this._headers(),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
     });
+    if (res.status === 401) {
+      if (!_retried && await this._refreshOnce()) return this._req(path, opts, true);
+      throw this._expiredError();
+    }
     if (!res.ok) {
       const t = await res.text();
       let msg = t;
@@ -852,10 +880,14 @@ class SupabaseAdapter {
     const txt = await res.text();
     return txt ? JSON.parse(txt) : null;
   }
-  async rpc(fn, params) {
+  async rpc(fn, params, _retried) {
     const res = await fetch(this.url + '/rest/v1/rpc/' + fn, {
       method: 'POST', headers: this._headers(), body: JSON.stringify(params || {})
     });
+    if (res.status === 401) {
+      if (!_retried && await this._refreshOnce()) return this.rpc(fn, params, true);
+      throw this._expiredError();
+    }
     const t = await res.text();
     if (!res.ok) {
       let msg = t;
@@ -886,11 +918,13 @@ class SupabaseAdapter {
   }
   async insert(table, row) {
     const r = await this._req(this._table(table) + '?select=*', { method: 'POST', body: this._clean(row, table) });
-    return this._out(r && r[0]);
+    if (!r || !r.length) throw new Error('مش مسموح: قاعدة البيانات رفضت الإضافة (صلاحيات الحساب)');
+    return this._out(r[0]);
   }
   async update(table, id, patch) {
     const r = await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id) + '&select=*', { method: 'PATCH', body: this._clean(patch, table) });
-    return this._out(r && r[0]);
+    if (!r || !r.length) throw new Error('مش مسموح: قاعدة البيانات رفضت التعديل (صلاحيات الحساب أو السجل غير موجود)');
+    return this._out(r[0]);
   }
   async remove(table, id) { await this._req(this._table(table) + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' }); return true; }
   async replaceAll() { throw new Error('غير مدعوم على Supabase'); }
@@ -1029,7 +1063,13 @@ const ACTIONS = [
   { key: 'approve', label: 'اعتماد / إلغاء' },
   { key: 'export', label: 'تصدير' }
 ];
-const ROLE_LABELS = { admin: 'مدير رئيسي', accountant: 'محاسب', data_entry: 'مدخل بيانات', viewer: 'مشاهد' };
+const ROLE_LABELS = { admin: 'مدير', accountant: 'محاسب', data_entry: 'مدخل بيانات', viewer: 'مشاهد' };
+// لقب «مدير رئيسي» للمالك فقط — أي حساب دوره admin غير مالك يظهر «مدير»
+function roleLabel(u) {
+  if (!u) return '';
+  if (u.role === 'admin') return u.is_owner ? 'مدير رئيسي' : 'مدير';
+  return ROLE_LABELS[u.role] || u.role;
+}
 
 function fullPerms(v) {
   const o = {};
@@ -1061,7 +1101,7 @@ const ROLE_TEMPLATES = {
     return p;
   }
 };
-global.PERM = { SECTIONS, ACTIONS, ROLE_LABELS, ROLE_TEMPLATES, fullPerms, emptyPerms };
+global.PERM = { SECTIONS, ACTIONS, ROLE_LABELS, ROLE_TEMPLATES, fullPerms, emptyPerms, roleLabel };
 
 /* ------------------------------ الجلسة ------------------------------ */
 const Session = {
@@ -1601,9 +1641,23 @@ const Svc = {
       row.amount = U.sum(items, it => it.amount);
       row.notes = row.notes || 'زكاة فطر — ' + items.length + ' صنف';
     }
-    const saved = await DB.insert('donations', row);
-    for (const it of items) {
-      await DB.insert('donation_items', Object.assign({}, it, { donation_id: saved.id, created_at: U.nowISO() }));
+    // البنود بتتحفظ الأول بمُعرّف التبرع المحدد مسبقًا، وبعدها التبرع نفسه — عشان لو
+    // حصل خطأ ما يفضلش تبرع محفوظ من غير بنوده، والبنود ما تفضلش معلّقة لو التبرع فشل.
+    const addedItems = [];
+    try {
+      for (const it of items) {
+        addedItems.push(await DB.insert('donation_items', Object.assign({}, it, { donation_id: row.id, created_at: U.nowISO() })));
+      }
+    } catch (e) {
+      for (const a of addedItems) { try { await DB.remove('donation_items', a.id); } catch (e2) { } }
+      throw new Error('تعذّر حفظ بنود التبرع — التبرع لم يُسجَّل: ' + e.message);
+    }
+    let saved;
+    try {
+      saved = await DB.insert('donations', row);
+    } catch (e) {
+      for (const a of addedItems) { try { await DB.remove('donation_items', a.id); } catch (e2) { } }
+      throw e;
     }
     await Audit.log('create', 'donations', saved.id, null, Object.assign({}, saved, { items: items.length }));
     return saved;
@@ -1625,6 +1679,20 @@ const Svc = {
         notes: String(l.notes || ''), position: i
       };
     });
+    // على السحابة: الرأس وبنوده بيتحفظوا مع بعض في دالة واحدة جوّه قاعدة البيانات،
+    // فلو أي سطر فشل ما يفضلش رأس جرد فاضي بدون بنود.
+    if (DB.remote) {
+      const savedRemote = await DB.adapter.rpc('app_save_cash_count', {
+        p_date: input.date || U.today(),
+        p_notes: String(input.notes || ''),
+        p_lines: rows
+      });
+      const headR = (DB.adapter._out ? DB.adapter._out(savedRemote) : savedRemote) || {};
+      await Audit.log('create', 'cash_counts', headR.id, null, {
+        code: headR.code, date: headR.date, funds: rows.length, diff: headR.total_diff
+      }, 'جرد خزنة');
+      return headR;
+    }
     const counted = rows.filter(r => r.actual_amount !== null);
     const head = {
       id: U.uid('cnt'),
@@ -1671,11 +1739,18 @@ const Svc = {
         if (!isFitrFundRow(targetFund)) throw new Error('أصناف زكاة الفطر تُسجَّل على صندوق «زكاة الفطر» فقط');
       }
       const existing = (await DB.all('donation_items')).filter(x => x.donation_id === id);
-      for (const e of existing) await DB.remove('donation_items', e.id);
-      if (items.length) {
+      // الجديد بيتحفظ الأول وبعد كده القديم يتمسح: لو الإدخال فشل، البنود القديمة تفضل زي ما هي
+      const added = [];
+      try {
         for (const it of items) {
-          await DB.insert('donation_items', Object.assign({}, it, { donation_id: id, created_at: U.nowISO() }));
+          added.push(await DB.insert('donation_items', Object.assign({}, it, { donation_id: id, created_at: U.nowISO() })));
         }
+      } catch (e) {
+        for (const a of added) { try { await DB.remove('donation_items', a.id); } catch (e2) { } }
+        throw new Error('تعذّر حفظ بنود التبرع — البنود القديمة زي ما هي: ' + e.message);
+      }
+      for (const e of existing) { try { await DB.remove('donation_items', e.id); } catch (e3) { } }
+      if (items.length) {
         input = Object.assign({}, input, { amount: U.toMajor(U.sum(items, it => it.amount)).toFixed(2) });
       }
     }
@@ -2188,6 +2263,7 @@ const ICONS = {
   trash: '<path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>',
   archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
   print: '<path d="M7 8V4h10v4"/><rect x="4" y="8" width="16" height="8" rx="2"/><path d="M7 16h10v4H7z"/>',
+  whatsapp: '<path d="M12 21a9 9 0 1 1 7.4-3.9L21 21l-3.9-1.6A9 9 0 0 1 12 21z"/><path d="M8.5 9.2c0 3 2.3 5.3 5.3 5.3"/><path d="M9.2 9.2h.9l.7 1.7-.8.7a4.2 4.2 0 0 0 2.2 2.2l.7-.8 1.7.7v.9"/>',
   download: '<path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 19h14"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   filter: '<path d="M4 6h16l-6 7v6l-4-2v-4z"/>',
@@ -3134,7 +3210,7 @@ V.donations = async function (ctx) {
   root.querySelector('[data-print]').onclick = () => window.print();
   if (canExport) {
     const expCols = [{ label: 'رقم العملية' }, { label: 'التاريخ' }, { label: 'اسم المتبرع' }, { label: 'الصندوق' }, { label: 'المبلغ' }, { label: 'ملاحظات' }, { label: 'المستخدم' }, { label: 'الحالة' }];
-    const expRows = rows.map(r => [r.code, U.fmtDate(r.date), r.donor, (fundMap.get(r.fund_id) || {}).name || '', U.toMajor(r.amount).toFixed(2), r.notes || '', r.created_by_name || '', r.status === 'void' ? 'ملغاة' : 'مسجلة']);
+    const expRows = rows.map(r => [r.code, U.fmtDate(r.date), r.donor, (fundMap.get(r.fund_id) || {}).name || '', U.money2(r.amount), r.notes || '', r.created_by_name || '', r.status === 'void' ? 'ملغاة' : 'مسجلة']);
     root.querySelector('[data-excel]').onclick = () => exportExcel('donations-' + U.today() + '.xls', 'سجل التبرعات', 'الفترة: ' + periodLabel(donState) + ' — الإجمالي: ' + U.fmtMoney(total), expCols, expRows);
     root.querySelector('[data-csv]').onclick = () => exportCSV('donations-' + U.today() + '.csv', expCols, expRows);
   }
@@ -3414,7 +3490,7 @@ V.funds = async function (ctx) {
   if (canExport) {
     root.querySelector('[data-excel]').onclick = () => {
       const cols = [{ label: 'الصندوق' }, { label: 'الوصف' }, { label: 'الحالة' }, { label: 'عدد التبرعات' }, { label: 'إجمالي التبرعات' }, { label: 'إجمالي المصروفات' }, { label: 'الرصيد' }];
-      const rows = list.map(b => [b.fund.name, b.fund.description || '', b.fund.archived ? 'مؤرشف' : b.fund.active ? 'نشط' : 'موقوف', b.donationCount, U.toMajor(b.totalDonations).toFixed(2), U.toMajor(b.totalExpenses).toFixed(2), U.toMajor(b.balance).toFixed(2)]);
+      const rows = list.map(b => [b.fund.name, b.fund.description || '', b.fund.archived ? 'مؤرشف' : b.fund.active ? 'نشط' : 'موقوف', b.donationCount, U.money2(b.totalDonations), U.money2(b.totalExpenses), U.money2(b.balance)]);
       exportExcel('funds-' + U.today() + '.xls', 'أرصدة الصناديق', 'تاريخ التقرير: ' + U.fmtDate(U.today()), cols, rows);
     };
   }
@@ -3774,7 +3850,7 @@ V.fundDetail = async function (ctx) {
   root.querySelector('[data-print]').onclick = () => window.print();
   if (canExport) root.querySelector('[data-excel]').onclick = () => {
     const colsX = [{ label: 'رقم العملية' }, { label: 'التاريخ' }, { label: 'النوع' }, { label: 'البيان/المتبرع' }, { label: 'التصنيف' }, { label: 'المبلغ' }];
-    const rowsX = ops.map(o => [o.code, U.fmtDate(o.date), o.type, o.party, o.category || '', U.toMajor(o.amount).toFixed(2)]);
+    const rowsX = ops.map(o => [o.code, U.fmtDate(o.date), o.type, o.party, o.category || '', U.money2(o.amount)]);
     exportExcel('fund-' + fund.name + '-' + U.today() + '.xls', 'تقرير صندوق: ' + fund.name, 'الفترة: ' + periodLabel(st) + ' — الرصيد: ' + U.fmtMoney(allDon - allExp), colsX, rowsX);
   };
 };
@@ -4078,8 +4154,8 @@ function exportItikaf(data, done) {
   const all = Q.itikafSummary(data, '', '');
   const cols = [{ label: 'النوع' }, { label: 'رقم العملية' }, { label: 'التاريخ' }, { label: 'البيان / المعتكف' }, { label: 'التصنيف' }, { label: 'المبلغ' }];
   const rows = [];
-  Q.posted(data.payments).forEach(p => rows.push(['اشتراك معتكف', p.code, U.fmtDate(p.date), p.mutakif_name, '', U.toMajor(p.amount).toFixed(2)]));
-  Q.posted(data.itikafExpenses).forEach(e => rows.push(['مصروف اعتكاف', e.code, U.fmtDate(e.date), e.description, e.category_name || '', U.toMajor(e.amount).toFixed(2)]));
+  Q.posted(data.payments).forEach(p => rows.push(['اشتراك معتكف', p.code, U.fmtDate(p.date), p.mutakif_name, '', U.money2(p.amount)]));
+  Q.posted(data.itikafExpenses).forEach(e => rows.push(['مصروف اعتكاف', e.code, U.fmtDate(e.date), e.description, e.category_name || '', U.money2(e.amount)]));
   global.exportExcel('itikaf-' + U.today() + '.xls', 'حساب الاعتكاف — كل الحركات',
     'الاشتراكات: ' + U.fmtMoney(all.totalPayments) + ' — المصروفات: ' + U.fmtMoney(all.totalExpenses) + ' — الصافي: ' + U.fmtMoney(all.net), cols, rows);
 }
@@ -5129,6 +5205,48 @@ function signBlock() {
   return '<div class="rp-sign"><div>المحاسب</div><div>مراجع الحسابات</div><div>رئيس اللجنة</div></div>';
 }
 
+/* ---------- ملخص التقرير لنص واتساب ---------- */
+function waSummary(data, period) {
+  const nm = Settings.get('mosque_name') || 'المسجد';
+  const f = Q.fundsSummary(data, R.from, R.to);
+  const i = Q.itikafSummary(data, R.from, R.to);
+  const m = v => U.fmtMoney(v);
+  const L = ['*' + nm + '* — تقرير مالي', 'الفترة: ' + period];
+  if (R.tab === 'itikaf') {
+    L.push('');
+    L.push('*حساب الاعتكاف*');
+    L.push('الاشتراكات: ' + m(i.totalPayments) + ' (' + U.fmtInt(i.paymentCount) + ' دفعة)');
+    L.push('المصروفات: ' + m(i.totalExpenses) + ' (' + U.fmtInt(i.expenseCount) + ' عملية)');
+    L.push('الصافي: ' + m(i.net));
+    L.push('عدد المعتكفين: ' + U.fmtInt(i.mutakifeenCount));
+  } else if (R.tab === 'fitr') {
+    const donMap = new Map(Q.posted(data.donations).filter(d => Q.inRange(d, R.from, R.to)).map(d => [d.id, d]));
+    const lines = (data.donationItems || []).filter(it => donMap.has(it.donation_id));
+    const total = U.sum(lines, l => l.amount);
+    const people = U.sum(lines, l => l.people_count || 0);
+    L.push('');
+    L.push('*زكاة الفطر — تفصيل الأصناف*');
+    L.push('إجمالي الأصناف: ' + m(total));
+    L.push('عدد الأصناف: ' + U.fmtInt(lines.length) + ' — عدد الأفراد: ' + U.fmtInt(people));
+  } else {
+    L.push('');
+    L.push('*حساب الصناديق*');
+    L.push('الإيرادات: ' + m(f.totalDonations) + ' (' + U.fmtInt(f.donationCount) + ' تبرع)');
+    L.push('المصروفات: ' + m(f.totalExpenses) + ' (' + U.fmtInt(f.expenseCount) + ' عملية)');
+    L.push('الرصيد خلال الفترة: ' + m(f.balance));
+    if (R.tab === 'general') {
+      L.push('');
+      L.push('*حساب الاعتكاف*');
+      L.push('الاشتراكات: ' + m(i.totalPayments) + ' (' + U.fmtInt(i.paymentCount) + ' دفعة)');
+      L.push('المصروفات: ' + m(i.totalExpenses) + ' (' + U.fmtInt(i.expenseCount) + ' عملية)');
+      L.push('الصافي: ' + m(i.net));
+    }
+  }
+  L.push('');
+  L.push('_من نظام حسابات المسجد_');
+  return L.join('\n');
+}
+
 V.reports = async function (ctx) {
   if (ctx.query.tab) R.tab = ctx.query.tab;
   const data = await Q.loadCore();
@@ -5138,6 +5256,7 @@ V.reports = async function (ctx) {
 
   const head = pageHead('تجميع الحسابات والتقارير', 'مركز المراجعة المالية — تقارير مستقلة لكل حساب',
     (canExport ? '<button class="btn" data-excel>' + icon('download', 'ic-sm') + ' Excel</button><button class="btn" data-csv>' + icon('download', 'ic-sm') + ' CSV</button>' : '') +
+    '<button class="btn" data-wa>' + icon('whatsapp', 'ic-sm') + ' إرسال واتساب</button>' +
     '<button class="btn primary" data-print>' + icon('print', 'ic-sm') + ' طباعة / PDF</button>', 'reports');
 
   const tabs = '<div class="tabs no-print">' +
@@ -5178,6 +5297,12 @@ V.reports = async function (ctx) {
   const dq = root.querySelector('[data-donor]'); if (dq) dq.oninput = U.debounce(() => { R.donor = dq.value; rerender(); }, 280);
   const mq = root.querySelector('[data-mut]'); if (mq) mq.oninput = U.debounce(() => { R.mutakif = mq.value; rerender(); }, 280);
   root.querySelector('[data-print]').onclick = () => window.print();
+  const waBtn = root.querySelector('[data-wa]');
+  if (waBtn) waBtn.onclick = () => {
+    const text = waSummary(data, period);
+    const url = 'https://wa.me/?text=' + encodeURIComponent(text);
+    global.open(url, '_blank');
+  };
   if (canExport) {
     root.querySelector('[data-excel]').onclick = () => exportReportExcel(data);
     root.querySelector('[data-csv]').onclick = () => exportReportCSV(data);
@@ -5494,7 +5619,7 @@ function currentRows(data) {
     return {
       title: 'تقرير زكاة الفطر — الأصناف',
       cols: [{ label: 'الصنف' }, { label: 'عدد البنود' }, { label: 'عدد الأفراد' }, { label: 'الإجمالي' }],
-      rows: Object.values(byType).sort((a, b) => b.amount - a.amount).map(t => [t.name, t.lines, t.people, U.toMajor(t.amount).toFixed(2)])
+      rows: Object.values(byType).sort((a, b) => b.amount - a.amount).map(t => [t.name, t.lines, t.people, U.money2(t.amount)])
     };
   }
   if (R.tab === 'funds') {
@@ -5502,7 +5627,7 @@ function currentRows(data) {
     return {
       title: 'تقرير الصناديق',
       cols: [{ label: 'الصندوق' }, { label: 'الحالة' }, { label: 'عدد التبرعات' }, { label: 'إجمالي التبرعات' }, { label: 'إجمالي المصروفات' }, { label: 'الرصيد' }],
-      rows: balances.map(b => [b.fund.name, b.fund.archived ? 'مؤرشف' : b.fund.active ? 'نشط' : 'موقوف', b.donationCount, U.toMajor(b.totalDonations).toFixed(2), U.toMajor(b.totalExpenses).toFixed(2), U.toMajor(b.balance).toFixed(2)])
+      rows: balances.map(b => [b.fund.name, b.fund.archived ? 'مؤرشف' : b.fund.active ? 'نشط' : 'موقوف', b.donationCount, U.money2(b.totalDonations), U.money2(b.totalExpenses), U.money2(b.balance)])
     };
   }
   if (R.tab === 'itikaf') {
@@ -5510,7 +5635,7 @@ function currentRows(data) {
     return {
       title: 'تقرير الاعتكاف — لكل معتكف',
       cols: [{ label: 'الرقم التعريفي' }, { label: 'الاسم' }, { label: 'عدد الدفعات' }, { label: 'إجمالي المدفوع' }],
-      rows: totals.map(t => [t.mutakif.code, t.mutakif.name, t.count, U.toMajor(t.total).toFixed(2)])
+      rows: totals.map(t => [t.mutakif.code, t.mutakif.name, t.count, U.money2(t.total)])
     };
   }
   const f = Q.fundsSummary(data, R.from, R.to), i = Q.itikafSummary(data, R.from, R.to);
@@ -5518,9 +5643,9 @@ function currentRows(data) {
     title: 'التقرير المالي العام',
     cols: [{ label: 'البيان' }, { label: 'حساب الصناديق' }, { label: 'حساب الاعتكاف' }],
     rows: [
-      ['الإيرادات', U.toMajor(f.totalDonations).toFixed(2), U.toMajor(i.totalPayments).toFixed(2)],
-      ['المصروفات', U.toMajor(f.totalExpenses).toFixed(2), U.toMajor(i.totalExpenses).toFixed(2)],
-      ['الرصيد', U.toMajor(f.balance).toFixed(2), U.toMajor(i.net).toFixed(2)]
+      ['الإيرادات', U.money2(f.totalDonations), U.money2(i.totalPayments)],
+      ['المصروفات', U.money2(f.totalExpenses), U.money2(i.totalExpenses)],
+      ['الرصيد', U.money2(f.balance), U.money2(i.net)]
     ]
   };
 }
@@ -5584,7 +5709,7 @@ V.users = async function (ctx) {
             ? '<span class="mono small" dir="ltr">' + esc(u.email || '—') + '</span>'
             : '<span class="mono small">' + esc(u.username) + '</span>' },
       ].concat(pwCol).concat([
-        { key: 'role', label: 'الدور', render: u => '<span class="badge ' + (u.role === 'admin' ? 'brand' : u.role === 'accountant' ? 'ok' : u.role === 'data_entry' ? 'warn' : '') + '">' + esc(PERM.ROLE_LABELS[u.role] || u.role) + '</span>' },
+        { key: 'role', label: 'الدور', render: u => '<span class="badge ' + (u.role === 'admin' ? 'brand' : u.role === 'accountant' ? 'ok' : u.role === 'data_entry' ? 'warn' : '') + '">' + esc(PERM.roleLabel(u)) + '</span>' },
         { key: 'perms', label: 'ملخص الصلاحيات', render: u => {
             if (u.role === 'admin') return '<span class="small muted">كل الصلاحيات</span>';
             const p = u.permissions || {};
@@ -5741,7 +5866,7 @@ V.account = async function (ctx) {
   const rows = [
     ['الاسم', esc(u.name || '—')],
     [isRemote ? 'البريد الإلكتروني' : 'اسم الدخول', '<span class="mono small" dir="ltr">' + esc(isRemote ? (u.email || '—') : (u.username || '—')) + '</span>'],
-    ['الدور', esc(PERM.ROLE_LABELS[u.role] || u.role)],
+    ['الدور', esc(PERM.roleLabel(u))],
     ['الحالة', u.active === false ? '<span class="badge danger">موقوف</span>' : '<span class="badge ok">نشط</span>']
   ];
   const html = pageHead('حسابي', 'بياناتك الشخصية وتغيير كلمة المرور') +
@@ -5823,6 +5948,7 @@ V.account = async function (ctx) {
 V.settings = async function (ctx) {
   const s = await Settings.load();
   const isAdmin = Session.isAdmin();
+  const isRemote = !!global.DB.remote;
   const canEdit = Session.can('settings', 'edit');
   const countKeys = ['users', 'funds', 'donations', 'fund_expenses', 'mutakifeen', 'mutakif_payments', 'itikaf_expenses', 'audit_log', 'fund_categories', 'itikaf_categories'];
   const countVals = await Promise.all(countKeys.map(k => global.DB.all(k).then(r => r.length).catch(() => 0)));
@@ -5899,9 +6025,8 @@ V.settings = async function (ctx) {
     '<div>' +
     '<div class="card" style="margin-bottom:16px"><div class="card-h">' + icon('download', 'ic-sm') + '<h3>النسخ الاحتياطي</h3></div><div class="card-b">' +
       '<p class="small muted" style="margin-top:0">تصدير كل البيانات في ملف واحد يمكن استعادته لاحقًا على نفس الجهاز أو جهاز آخر.</p>' +
-      '<div class="row"><button class="btn primary" data-backup>' + icon('download', 'ic-sm') + ' تصدير نسخة احتياطية</button>' +
-      '<label class="btn" style="cursor:pointer">' + icon('refresh', 'ic-sm') + ' استعادة نسخة<input type="file" accept="application/json,.json" data-restore hidden></label></div>' +
-      '<div class="small muted" style="margin-top:10px">آخر نسخة: تُنشئها أنت عند الحاجة. يُنصح بنسخة أسبوعية.</div>' +
+      '<div class="row"><button class="btn primary" data-backup>' + icon('download', 'ic-sm') + ' تصدير نسخة احتياطية</button></div>' +
+      '<div class="small muted" style="margin-top:10px">النسخة بتتحفظ في ملف واحد على جهازك — للقراءة والأرشفة. يُنصح بنسخة أسبوعية.</div>' +
     '</div></div>' +
     '<div class="card" style="margin-bottom:16px"><div class="card-h">' + icon('reports', 'ic-sm') + '<h3>حالة النظام</h3></div><div class="card-b">' +
       '<dl class="dl">' +
@@ -5915,12 +6040,14 @@ V.settings = async function (ctx) {
       (adapterName.indexOf('محلية') >= 0 ? '<div class="alert warn" style="margin-top:12px">' + icon('alert') + '<div>البيانات الآن محفوظة في هذا المتصفح فقط. بعد ربط مشروع Supabase ستُحفظ مركزيًا وتظهر على كل الأجهزة، ويمكن استعادة نسخة الاحتياطي الحالية بعد الربط.</div></div>' : '') +
     '</div></div>' +
     '<div class="card"><div class="card-h">' + icon('filter', 'ic-sm') + '<h3>البيانات التجريبية</h3></div><div class="card-b">' +
-      '<p class="small muted" style="margin-top:0">بيانات تجريبية منفصلة تمامًا عن بياناتك الحقيقية (كل صف موسوم «تجريبي») لتجربة الشاشات والتقارير.</p>' +
+      '<p class="small muted" style="margin-top:0">' + (isRemote
+        ? 'البيانات التجريبية متاحة على النسخة المحلية فقط، ومش بتتكتب في قاعدة بيانات المسجد الحقيقية.'
+        : 'بيانات تجريبية منفصلة تمامًا عن بياناتك الحقيقية (كل صف موسوم «تجريبي») لتجربة الشاشات والتقارير.') + '</p>' +
       '<div class="row">' +
-        '<button class="btn" data-demo>' + icon('plus', 'ic-sm') + ' تحميل بيانات تجريبية</button>' +
+        (isRemote ? '' : '<button class="btn" data-demo>' + icon('plus', 'ic-sm') + ' تحميل بيانات تجريبية</button>') +
         (demoOn ? '<button class="btn danger" data-demo-clear>' + icon('trash', 'ic-sm') + ' حذف البيانات التجريبية</button>' : '') +
       '</div>' +
-      (isAdmin ? '<div class="divider"></div><div class="row" style="justify-content:space-between"><div><b style="font-size:13px;color:var(--danger)">حذف كل البيانات</b><div class="small muted">يحذف كل العمليات والمستخدمين ويعيد النظام لحالة التهيئة الأولى.</div></div>' +
+      (isAdmin && !isRemote ? '<div class="divider"></div><div class="row" style="justify-content:space-between"><div><b style="font-size:13px;color:var(--danger)">حذف كل البيانات</b><div class="small muted">يحذف كل العمليات والمستخدمين ويعيد النظام لحالة التهيئة الأولى.</div></div>' +
         '<button class="btn danger" data-reset>' + icon('trash', 'ic-sm') + ' حذف الكل</button></div>' : '') +
     '</div></div>' +
     '</div></div>';
@@ -6009,27 +6136,12 @@ V.settings = async function (ctx) {
     U.download('masjid-backup-' + U.today() + '.json', JSON.stringify(snap, null, 2), 'application/json');
     UI.toast('تم تصدير النسخة الاحتياطية');
   };
-  const restoreInput = root.querySelector('[data-restore]');
-  restoreInput.onchange = async () => {
-    const file = restoreInput.files[0];
-    if (!file) return;
-    const text = await file.text();
-    let snap;
-    try { snap = JSON.parse(text); } catch (e) { UI.toast('الملف غير صالح', 'err'); return; }
-    const ok = await UI.confirmDialog({ title: 'استعادة نسخة احتياطية', message: 'سيتم استبدال كل البيانات الحالية بمحتوى النسخة.', detail: 'الملف: ' + file.name, yes: 'استعادة', danger: true });
-    if (!ok) return;
-    try {
-      await global.DB.replaceAll(snap);
-      await Settings.load();
-      await global.Audit.log('import', 'system', null, null, { file: file.name });
-      UI.toast('تمت الاستعادة'); global.App.renderShell(); rerender();
-    } catch (e) { UI.toast('فشلت الاستعادة: ' + e.message, 'err'); }
-  };
-  root.querySelector('[data-demo]').onclick = async () => {
+  root.querySelector('[data-demo]') && (root.querySelector('[data-demo]').onclick = async () => {
+    if (global.DB.remote) { UI.toast('البيانات التجريبية متاحة على النسخة المحلية فقط', 'err'); return; }
     const ok = await UI.confirmDialog({ title: 'تحميل بيانات تجريبية', message: 'إضافة بيانات تجريبية للتجربة (موسومة ويمكن حذفها لاحقًا)؟', yes: 'تحميل' });
     if (!ok) return;
     await global.Demo.seed(); UI.toast('تم تحميل البيانات التجريبية'); rerender();
-  };
+  });
   const dc = root.querySelector('[data-demo-clear]');
   if (dc) dc.onclick = async () => {
     const ok = await UI.confirmDialog({ title: 'حذف البيانات التجريبية', message: 'حذف كل الصفوف الموسومة «تجريبي»؟', yes: 'حذف', danger: true });
@@ -6038,6 +6150,7 @@ V.settings = async function (ctx) {
   };
   const rs = root.querySelector('[data-reset]');
   if (rs) rs.onclick = async () => {
+    if (global.DB.remote) { UI.toast('غير متاح على النسخة السحابية', 'err'); return; }
     const ok = await UI.confirmDialog({ title: 'حذف كل البيانات', message: 'سيتم حذف كل العمليات وكل المستخدمين نهائيًا.', detail: 'لا يمكن التراجع إلا من نسخة احتياطية.', yes: 'حذف نهائي', danger: true });
     if (!ok) return;
     const word = await UI.promptDialog({ title: 'تأكيد نهائي', label: 'اكتب كلمة «حذف» للتأكيد', ok: 'تنفيذ' });
@@ -6479,7 +6592,7 @@ const App = {
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
         '</nav>' +
         '<div class="sb-foot"><div class="sb-user"><div class="av">' + esc((u.name || '?').slice(0, 1)) + '</div>' +
-          '<div style="min-width:0"><div class="nm">' + esc(u.name) + '</div><div class="rl">' + esc(PERM.ROLE_LABELS[u.role] || u.role) + '</div></div>' +
+          '<div style="min-width:0"><div class="nm">' + esc(u.name) + '</div><div class="rl">' + esc(PERM.roleLabel(u)) + '</div></div>' +
           '<button data-account title="حسابي وتغيير كلمة المرور">' + icon('lock', 'ic-sm') + '</button>' +
           '<button data-logout title="خروج">' + icon('logout', 'ic-sm') + '</button></div></div>' +
       '</aside>' +
