@@ -1104,11 +1104,22 @@ const Settings = {
     payment_prefix: 'PAY', mutakif_prefix: 'MTK', setup_done: false
   },
   cache: null,
+  cacheKey: 'masjid_settings_cache_v1',
+  // قراءة فورية من الكاش المحلي عشان الهيكل يظهر في أول لحظة قبل أي طلب شبكة
+  loadCached() {
+    try {
+      const raw = global.localStorage.getItem(Settings.cacheKey);
+      if (raw) { Settings.cache = Object.assign({}, Settings.defaults, JSON.parse(raw)); return Settings.cache; }
+    } catch (e) { }
+    Settings.cache = Object.assign({}, Settings.defaults);
+    return Settings.cache;
+  },
   async load() {
     const rows = await DB.all('settings_kv');
     const o = Object.assign({}, Settings.defaults);
     rows.forEach(r => { o[r.key] = r.value; });
     Settings.cache = o;
+    try { global.localStorage.setItem(Settings.cacheKey, JSON.stringify(o)); } catch (e) { }
     return o;
   },
   get(k) { return Settings.cache ? Settings.cache[k] : Settings.defaults[k]; },
@@ -1119,6 +1130,7 @@ const Settings = {
     else await DB.insert('settings_kv', { id: U.uid('set'), key: k, value: v });
     if (!Settings.cache) Settings.cache = {};
     Settings.cache[k] = v;
+    try { global.localStorage.setItem(Settings.cacheKey, JSON.stringify(Settings.cache)); } catch (e) { }
   }
 };
 global.Settings = Settings;
@@ -6151,11 +6163,24 @@ const App = {
       global.SupabaseAuth.init(cfg);
       const s = await global.SupabaseAuth.validSession();
       await global.DB.init(new global.SupabaseAdapter({ url: cfg.url, anonKey: cfg.anonKey, session: s }));
+      if (s) {
+        // 1) أول رسم من الكاش المحلي: الشريط الجانبي والفوتر بيظهروا في أول لحظة
+        const cached = this._cachedProfile(s.user && s.user.id);
+        if (cached && cached.active !== false) {
+          global.Settings.loadCached();
+          global.Theme.apply();
+          Session.set(cached);
+          this._saveSession(cached.id);
+          this.renderShell();
+          this._reconcileSession(s, cached);
+          return;
+        }
+      }
       await Settings.load();
       global.Theme.apply();
       if (s) {
         const profile = await this._loadProfile(s.user && s.user.id);
-        if (profile && profile.active !== false) { Session.set(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id); return this.renderShell(); }
+        if (profile && profile.active !== false) { Session.set(profile); this._cacheProfile(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id); return this.renderShell(); }
         if (profile && profile.active === false) await global.SupabaseAuth.signOut(s);
       }
       return this.renderLogin();
@@ -6170,7 +6195,7 @@ const App = {
     if (savedId) {
       const users = await global.DB.all('users');
       const u = users.find(x => x.id === savedId && x.active !== false);
-      if (u) { Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); return this.renderShell(); }
+      if (u) { Session.set(u); this._cacheProfile(u); if (global.Q && Q.invalidate) Q.invalidate(); return this.renderShell(); }
     }
     this.renderLogin();
   },
@@ -6186,6 +6211,48 @@ const App = {
     } catch (e) { console.error(e); return null; }
   },
 
+  /* ---------- كاش الملف الوظيفي: عشان الفوتر يظهر فورًا ---------- */
+  _profileCacheKey: 'masjid_profile_cache_v1',
+  _cacheProfile(u) {
+    if (!u || !u.id) return;
+    try {
+      global.localStorage.setItem(this._profileCacheKey, JSON.stringify({
+        id: u.id, name: u.name || '', username: u.username || '', email: u.email || '',
+        role: u.role || 'viewer', permissions: u.permissions || {}, active: u.active !== false,
+        is_owner: !!u.is_owner, ts: Date.now()
+      }));
+    } catch (e) { }
+  },
+  _cachedProfile(id) {
+    try {
+      const c = JSON.parse(global.localStorage.getItem(this._profileCacheKey) || 'null');
+      if (c && c.id && (!id || c.id === id)) return c;
+    } catch (e) { }
+    return null;
+  },
+  // بعد أول رسم: نجيب الإعدادات والملف من السيرفر، ولو فيه فرق نعيد الرسم
+  async _reconcileSession(s, cached) {
+    const mosqueBefore = global.Settings.get('mosque_name') || '';
+    try {
+      await global.Settings.load();
+      global.Theme.apply();
+    } catch (e) { }
+    const mosqueAfter = global.Settings.get('mosque_name') || '';
+    let fresh = null;
+    try { fresh = await this._loadProfile(s.user && s.user.id); } catch (e) { }
+    if (!fresh) return; // الشبكة وقعت: نكمل بالكاش زي ما هو
+    if (fresh.active === false) { await global.SupabaseAuth.signOut(s); Session.clear(); this._clearSession(); return this.renderLogin(); }
+    const changed = ['name', 'role', 'is_owner', 'username', 'email'].some(k => (fresh[k] || '') !== (cached[k] || ''))
+      || JSON.stringify(fresh.permissions || {}) !== JSON.stringify(cached.permissions || {})
+      || mosqueAfter !== mosqueBefore;
+    this._cacheProfile(fresh);
+    Session.set(fresh);
+    if (global.Q && Q.invalidate) Q.invalidate();
+    if (changed && document.querySelector('.shell')) {
+      this.renderShell();
+      this.routeTo();
+    }
+  },
   _savedSession() { try { return global.localStorage.getItem('masjid_session_user'); } catch (e) { return null; } },
   _saveSession(id) { try { global.localStorage.setItem('masjid_session_user', id); } catch (e) { } },
   _clearSession() { try { global.localStorage.removeItem('masjid_session_user'); } catch (e) { } },
@@ -6218,7 +6285,7 @@ const App = {
       go.disabled = true;
       try {
         const u = await global.Bootstrap.runSetup({ mosque_name: mosque, admin_name: admin, username: user, password: pass });
-        Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
+        Session.set(u); this._cacheProfile(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
         UI.toast('تم إنشاء النظام بنجاح');
         this.renderShell();
       } catch (e) { UI.toast(e.message, 'err'); go.disabled = false; }
@@ -6262,13 +6329,13 @@ const App = {
             await global.SupabaseAuth.signOut(s);
             throw new Error('هذا الحساب موقوف. راجع المدير الرئيسي.');
           }
-          Session.set(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id);
+          Session.set(profile); this._cacheProfile(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id);
           await Settings.load();
           UI.toast('أهلاً ' + profile.name);
           this.renderShell();
         } else {
           const u = await Svc.login(user.value, pass.value);
-          Session.set(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
+          Session.set(u); this._cacheProfile(u); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(u.id);
           this.renderShell();
         }
       } catch (e) { UI.toast(e.message, 'err'); btn.disabled = false; }
