@@ -6130,7 +6130,8 @@ V.settings = async function (ctx) {
       rerender();
     } catch (e) { UI.toast(e.message, 'err'); }
   };
-  root.querySelector('[data-backup]').onclick = async () => {
+  const bkBtn = root.querySelector('[data-backup]');
+  if (bkBtn) bkBtn.onclick = async () => {
     const snap = await global.DB.exportAll();
     snap.__meta = { app: 'masjid-accounting', version: 1, exported_at: U.nowISO(), mosque: Settings.get('mosque_name') };
     U.download('masjid-backup-' + U.today() + '.json', JSON.stringify(snap, null, 2), 'application/json');
