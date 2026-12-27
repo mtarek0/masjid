@@ -6293,9 +6293,10 @@ const App = {
       await Settings.load();
       global.Theme.apply();
       if (s) {
-        const profile = await this._loadProfile(s.user && s.user.id);
-        if (profile && profile.active !== false) { Session.set(profile); this._cacheProfile(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id); return this.renderShell(); }
-        if (profile && profile.active === false) await global.SupabaseAuth.signOut(s);
+        let profile = null;
+        try { profile = await this._loadProfile(s.user && s.user.id); } catch (e) { profile = null; }
+        if (profile && !profile.__missing) { Session.set(profile); this._cacheProfile(profile); if (global.Q && Q.invalidate) Q.invalidate(); this._saveSession(profile.id); return this.renderShell(); }
+        if (profile && profile.__missing) { Session.clear(); this._clearSession(); try { await global.SupabaseAuth.signOut(s); } catch (e) { } }
       }
       return this.renderLogin();
     }
@@ -6314,15 +6315,14 @@ const App = {
     this.renderLogin();
   },
 
+  // بترجع null لو الشبكة وقعت (نكمل بالكاش)، أو {__missing:true} لو الحساب مش موجود/موقوف
   async _loadProfile(id) {
-    if (!id) return null;
-    try {
-      const rows = await global.DB.all('users');
-      const u = rows.find(x => x.id === id);
-      if (!u) return null;
-      if (u.active === false) { Session.clear(); UI.toast('هذا الحساب موقوف. راجع المدير الرئيسي.', 'err'); return null; }
-      return u;
-    } catch (e) { console.error(e); return null; }
+    if (!id) return { __missing: true };
+    const rows = await global.DB.all('users'); // بترمي لو الشبكة وقعت
+    const u = rows.find(x => x.id === id);
+    if (!u) return { __missing: true };
+    if (u.active === false) { UI.toast('هذا الحساب موقوف. راجع المدير الرئيسي.', 'err'); return { __missing: true }; }
+    return u;
   },
 
   /* ---------- كاش الملف الوظيفي: عشان الفوتر يظهر فورًا ---------- */
@@ -6353,9 +6353,15 @@ const App = {
     } catch (e) { }
     const mosqueAfter = global.Settings.get('mosque_name') || '';
     let fresh = null;
-    try { fresh = await this._loadProfile(s.user && s.user.id); } catch (e) { }
-    if (!fresh) return; // الشبكة وقعت: نكمل بالكاش زي ما هو
-    if (fresh.active === false) { await global.SupabaseAuth.signOut(s); Session.clear(); this._clearSession(); return this.renderLogin(); }
+    try { fresh = await this._loadProfile(s.user && s.user.id); } catch (e) { return; } // الشبكة وقعت: نكمل بالكاش زي ما هو
+    if (!fresh) return;
+    if (fresh.__missing) {
+      // الحساب اتمسح أو اتحظر: نخرجه فورًا بدل ما يشوف شاشات فاضية
+      Session.clear(); this._clearSession();
+      try { await global.SupabaseAuth.signOut(s); } catch (e) { }
+      UI.toast('هذا الحساب لم يعد متاحًا. سجّل الدخول بحساب آخر.', 'err');
+      return this.renderLogin();
+    }
     const changed = ['name', 'role', 'is_owner', 'username', 'email'].some(k => (fresh[k] || '') !== (cached[k] || ''))
       || JSON.stringify(fresh.permissions || {}) !== JSON.stringify(cached.permissions || {})
       || mosqueAfter !== mosqueBefore;
