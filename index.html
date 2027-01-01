@@ -6442,7 +6442,7 @@ const ROUTES = [
   { path: 'users', view: 'users', title: 'المستخدمون والصلاحيات', section: 'users', icon: 'users' },
   { path: 'audit', view: 'audit', title: 'سجل النشاطات', section: 'audit', icon: 'audit' },
   { path: 'settings', view: 'settings', title: 'الإعدادات', section: 'settings', icon: 'settings' },
-  { path: 'account', view: 'account', title: 'حسابي', section: null, icon: 'user', hidden: true }
+  { path: 'account', view: 'account', title: 'حسابي', section: null, icon: 'user', hidden: false }
 ];
 
 const App = {
@@ -6826,8 +6826,8 @@ const App = {
           '<div class="sb-sec">الحسابات</div>' +
           nav.filter(r => ['dashboard', 'donations', 'funds', 'counts', 'itikaf', 'reports'].indexOf(r.path) >= 0).map(r =>
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
-          (nav.some(r => ['users', 'audit', 'settings', 'backup'].indexOf(r.path) >= 0) ? '<div class="sb-sec">الإدارة</div>' : '') +
-          nav.filter(r => ['users', 'audit', 'settings', 'backup'].indexOf(r.path) >= 0).map(r =>
+          (nav.some(r => ['users', 'audit', 'settings', 'backup', 'account'].indexOf(r.path) >= 0) ? '<div class="sb-sec">الإدارة</div>' : '') +
+          nav.filter(r => ['users', 'audit', 'settings', 'backup', 'account'].indexOf(r.path) >= 0).map(r =>
             '<a class="sb-link" href="#/' + r.path + '" data-nav="' + r.path + '">' + icon(r.icon) + '<span>' + esc(r.title) + '</span></a>').join('') +
         '</nav>' +
         '<div class="sb-foot"><div class="sb-user"><div class="av">' + esc((u.name || '?').slice(0, 1)) + '</div>' +
